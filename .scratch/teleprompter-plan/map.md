@@ -6,6 +6,8 @@ Label: wayfinder:map
 
 A build-ready spec and architecture for v1 of the teleprompter (macOS first, then Windows), with every platform and tech decision settled, so that you or an agent can start implementing without further decisions.
 
+**Build spec:** [spec.md](spec.md) gathers every decision below. Status: ready to build. The macOS and Windows call checks are still pending and only confirm it.
+
 ## Notes
 
 - Domain: desktop app in Rust. Glossary in [CONTEXT.md](../../CONTEXT.md); use its terms.
@@ -28,6 +30,9 @@ A build-ready spec and architecture for v1 of the teleprompter (macOS first, the
 - [What is a Script, and how is it edited?](issues/07-script-model-and-editing.md): full CommonMark plus GFM rendering, `.txt` as plain text. `[CAPS]` cues and heading jump points. Live editing during a Reading, save back to the original file, UTF-8/UTF-16, font size 16 to 120 pt set by the user.
 - [How is a Reading controlled while another app has focus?](issues/09-global-control.md): Space works in the Prompter window only. Global hotkeys use ⌃⌥ or Ctrl+Alt plus keys, can be rebound, and work with keyboard-style pedals. No macOS permission is needed unless media keys are bound.
 - [What does the app remember between launches, and where?](issues/10-persistence.md): all settings except click-through, which always starts off. Per-Script resume position, `settings.toml` and `state.json` in the OS config directory, safe fallback when a file is corrupt, off-screen windows moved back to the default spot.
+- [How do a few people install and run the app on macOS and Windows?](issues/11-distribution.md): free ad-hoc/unsigned zips built by cargo-packager in one Actions matrix, with an "Open Anyway" note. Pay for signing only if Smart App Control or Gatekeeper friction bites.
+- [What is tested automatically, and what is checked by hand?](issues/12-testing-strategy.md): GUI-free logic modules tested first, a few egui_kittest flows, a manual release checklist for screen-share hiding, and CI on macOS and Windows (fmt, clippy -D warnings, tests, tagged zips).
+- [What does the app promise on macOS when capture exclusion fails?](issues/08-macos-exclusion-fallback.md): "hidden where macOS allows", a first-launch tip to share a window and not the whole screen, an opt-in "Test my share" check, and a badge when exclusion is known not to work.
 
 ## Not yet specified
 
