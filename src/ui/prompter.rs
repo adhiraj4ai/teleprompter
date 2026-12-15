@@ -5,12 +5,14 @@ use eframe::egui;
 use crate::reading::{Phase, Reading};
 use crate::script::ScriptDocument;
 
-use super::layout::{ScriptLayout, TextStyle};
+use super::layout::{Content, Placed, ScriptLayout, TextStyle};
 
 pub const FONT_SIZE: f32 = 40.0;
 /// The Reading line sits this far down the window.
 const READING_LINE_FRACTION: f32 = 0.4;
 const MARGIN: f32 = 32.0;
+const CUE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 92, 138);
+const LINK_COLOR: egui::Color32 = egui::Color32::from_rgb(143, 211, 255);
 
 /// What happened in the Prompter window this frame.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -40,9 +42,11 @@ pub fn show(ctx: &egui::Context, document: &ScriptDocument, reading: &Reading) -
                 let style = TextStyle {
                     font_size: FONT_SIZE,
                     color: egui::Color32::WHITE,
+                    cue_color: CUE_COLOR,
+                    link_color: LINK_COLOR,
                 };
                 let layout = ScriptLayout::build(
-                    &painter,
+                    ui.ctx(),
                     document.blocks(),
                     style,
                     rect.width() - 2.0 * MARGIN,
@@ -64,17 +68,73 @@ pub fn show(ctx: &egui::Context, document: &ScriptDocument, reading: &Reading) -
 }
 
 fn paint_script(painter: &egui::Painter, layout: &ScriptLayout, rect: egui::Rect, script_top: f32) {
-    for placed in &layout.blocks {
+    for placed in &layout.items {
         let top = script_top + placed.top;
-        let bottom = top + placed.galley.size().y;
-        if bottom < rect.top() || top > rect.bottom() {
+        if top + placed.height < rect.top() || top > rect.bottom() {
             continue;
         }
-        painter.galley(
-            egui::pos2(rect.left() + MARGIN, top),
-            placed.galley.clone(),
-            egui::Color32::WHITE,
+        paint_item(
+            painter,
+            placed,
+            egui::pos2(rect.left() + MARGIN + placed.x, top),
+            rect,
         );
+    }
+}
+
+fn paint_item(painter: &egui::Painter, placed: &Placed, at: egui::Pos2, rect: egui::Rect) {
+    let muted = egui::Color32::from_white_alpha(90);
+    for depth in 0..placed.quote_depth {
+        let x = rect.left() + MARGIN + f32::from(depth) * FONT_SIZE * 1.2 + 4.0;
+        painter.vline(
+            x,
+            at.y..=at.y + placed.height,
+            egui::Stroke::new(4.0, muted),
+        );
+    }
+    if let Some(marker) = &placed.marker {
+        let marker_at = at - egui::vec2(marker.size().x + FONT_SIZE * 0.3, 0.0);
+        painter.galley(marker_at, marker.clone(), egui::Color32::WHITE);
+    }
+    match &placed.content {
+        Content::Text(galley) => painter.galley(at, galley.clone(), egui::Color32::WHITE),
+        Content::Code(galley) => {
+            let frame = egui::Rect::from_min_size(at, galley.size()).expand(8.0);
+            painter.rect_filled(frame, 6.0, egui::Color32::from_white_alpha(20));
+            painter.galley(at, galley.clone(), egui::Color32::WHITE);
+        }
+        Content::Image { texture } => {
+            let image_rect = egui::Rect::from_min_size(at, texture.size);
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(texture.id, image_rect, uv, egui::Color32::WHITE);
+        }
+        Content::Table { cells, size } => {
+            let stroke = egui::Stroke::new(1.0, muted);
+            painter.rect_stroke(
+                egui::Rect::from_min_size(at, *size),
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            for cell in cells {
+                let cell_rect = cell.rect.translate(at.to_vec2());
+                painter.rect_stroke(cell_rect, 0.0, stroke, egui::StrokeKind::Inside);
+                let pad = (cell_rect.height() - cell.galley.size().y) / 2.0;
+                painter.galley(
+                    cell_rect.left_top() + egui::vec2(pad, pad),
+                    cell.galley.clone(),
+                    egui::Color32::WHITE,
+                );
+            }
+        }
+        Content::Rule => {
+            let y = at.y + placed.height / 2.0;
+            painter.hline(
+                at.x..=rect.right() - MARGIN,
+                y,
+                egui::Stroke::new(2.0, muted),
+            );
+        }
     }
 }
 

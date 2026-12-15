@@ -40,7 +40,8 @@ impl ScriptDocument {
     }
 
     fn from_text(path: Option<PathBuf>, format: ScriptFormat, text: String) -> Self {
-        let blocks = parse(&text, format);
+        let base_dir = path.as_deref().and_then(Path::parent);
+        let blocks = parse(&text, format, base_dir);
         Self {
             path,
             format,

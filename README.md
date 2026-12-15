@@ -13,3 +13,7 @@ A desktop teleprompter, written in Rust with egui, that stays out of your screen
 ## Develop
 
     cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
+
+## Fonts
+
+The Prompter uses [Atkinson Hyperlegible](https://brailleinstitute.org/freefont) by the Braille Institute, bundled under the SIL Open Font License (`assets/fonts/OFL.txt`).

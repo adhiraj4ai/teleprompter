@@ -36,7 +36,9 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
     eframe::run_native(
         "Teleprompter",
         options,
-        Box::new(|_cc| {
+        Box::new(|cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            crate::ui::fonts::install(&cc.egui_ctx);
             let mut app = TeleprompterApp::new(Box::new(NativePicker));
             if let Some(path) = initial_script {
                 app.open_path(&path);

@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The parser turns a Script into blocks with inline spans, Cues and Sections. Tests cover each element
 - [ ] `.txt` files are never markdown-parsed (test)
