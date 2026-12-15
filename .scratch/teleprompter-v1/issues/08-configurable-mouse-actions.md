@@ -4,7 +4,7 @@
 
 **Blocked by:** 05, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Mapping (setting, mouse event) → Reading commands is a pure function with a test per option
-- [ ] Settings UI for the three choices. The values persist
+- [x] Mapping (setting, mouse event) → Reading commands is a pure function with a test per option
+- [x] Settings UI for the three choices. The values persist

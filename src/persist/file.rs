@@ -168,6 +168,8 @@ mod tests {
         settings.appearance.placement = Placement::Custom(Point { x: 120.0, y: 64.0 });
         settings.speed = crate::reading::SpeedLevel::new(9);
         settings.countdown = false;
+        settings.mouse.wheel = crate::settings::WheelAction::ScrollAndKeepPlaying;
+        settings.mouse.click = crate::settings::ClickAction::Nothing;
         settings
     }
 
@@ -198,7 +200,7 @@ mod tests {
         store.save_settings(&settings).unwrap();
 
         let text = std::fs::read_to_string(store.dir().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("click"), "{text}");
+        assert!(!text.contains("click_through"), "{text}");
         assert!(!store.load_settings().value.appearance.click_through);
     }
 

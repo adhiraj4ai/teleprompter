@@ -574,3 +574,91 @@ fn an_off_screen_spot_resets_to_top_centre_with_a_notice() {
     assert_eq!(app.appearance().placement, Placement::TopCenter);
     assert_eq!(app.notices().items().len(), 1);
 }
+
+// ----- Mouse actions -----
+
+use crate::settings::{DoubleClickAction, MouseInput, WheelAction};
+
+fn wheel(pixels: f32, notches: i32) -> PrompterEvent {
+    PrompterEvent::Mouse(MouseInput::Wheel { pixels, notches })
+}
+
+/// An app showing [`SECTIONED`] with its layout known, playing.
+fn playing_app(store: MemoryStore) -> (tempfile::TempDir, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app_with(FakeDialogs::default(), store);
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+    app.handle(EditorAction::SetCountdown(false));
+    app.handle(EditorAction::TogglePlay);
+    (dir, app)
+}
+
+#[test]
+fn by_default_the_wheel_pauses_and_scrolls() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle_prompter(wheel(-80.0, -1));
+
+    assert_eq!(app.reading().phase(), Phase::Paused);
+    assert_eq!(app.reading().offset(), 80.0);
+}
+
+#[test]
+fn the_wheel_can_change_speed_instead() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    let mouse = MouseActions {
+        wheel: WheelAction::ChangeSpeed,
+        ..app.mouse()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+
+    app.handle_prompter(wheel(100.0, 2));
+
+    assert_eq!(app.reading().phase(), Phase::Playing);
+    assert_eq!(app.reading().offset(), 0.0);
+    assert_eq!(app.reading().speed(), SpeedLevel::DEFAULT.faster().faster());
+}
+
+#[test]
+fn a_click_plays_and_pauses_by_default() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::Click));
+
+    assert_eq!(app.reading().phase(), Phase::Paused);
+}
+
+#[test]
+fn a_double_click_can_jump_to_the_next_section() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+    assert_eq!(app.reading().offset(), 0.0, "does nothing by default");
+
+    let mouse = MouseActions {
+        double_click: DoubleClickAction::NextSection,
+        ..app.mouse()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+
+    assert_eq!(app.reading().offset(), 100.0);
+}
+
+#[test]
+fn mouse_choices_are_saved_and_restored() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    let mouse = MouseActions {
+        wheel: WheelAction::ScrollAndKeepPlaying,
+        ..MouseActions::default()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+    app.persist();
+
+    let relaunched = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(relaunched.mouse(), mouse);
+}

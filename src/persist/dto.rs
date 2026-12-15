@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::reading::SpeedLevel;
 use crate::settings::{
-    AppState, Appearance, FontSize, Placement, Point, RecentScripts, Rgb, Settings,
+    AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
+    RecentScripts, Rgb, Settings, WheelAction,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -16,6 +17,7 @@ use crate::settings::{
 pub struct SettingsFile {
     prompter: PrompterSection,
     reading: ReadingSection,
+    mouse: MouseSection,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -35,6 +37,85 @@ struct PrompterSection {
 struct ReadingSection {
     speed: u8,
     countdown: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct MouseSection {
+    wheel: WheelDto,
+    click: ClickDto,
+    double_click: DoubleClickDto,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum WheelDto {
+    #[default]
+    PauseAndScroll,
+    ScrollAndKeepPlaying,
+    ChangeSpeed,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum ClickDto {
+    #[default]
+    PlayPause,
+    Nothing,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum DoubleClickDto {
+    #[default]
+    Nothing,
+    NextSection,
+}
+
+impl From<MouseActions> for MouseSection {
+    fn from(mouse: MouseActions) -> Self {
+        Self {
+            wheel: match mouse.wheel {
+                WheelAction::PauseAndScroll => WheelDto::PauseAndScroll,
+                WheelAction::ScrollAndKeepPlaying => WheelDto::ScrollAndKeepPlaying,
+                WheelAction::ChangeSpeed => WheelDto::ChangeSpeed,
+            },
+            click: match mouse.click {
+                ClickAction::PlayPause => ClickDto::PlayPause,
+                ClickAction::Nothing => ClickDto::Nothing,
+            },
+            double_click: match mouse.double_click {
+                DoubleClickAction::Nothing => DoubleClickDto::Nothing,
+                DoubleClickAction::NextSection => DoubleClickDto::NextSection,
+            },
+        }
+    }
+}
+
+impl From<MouseSection> for MouseActions {
+    fn from(mouse: MouseSection) -> Self {
+        Self {
+            wheel: match mouse.wheel {
+                WheelDto::PauseAndScroll => WheelAction::PauseAndScroll,
+                WheelDto::ScrollAndKeepPlaying => WheelAction::ScrollAndKeepPlaying,
+                WheelDto::ChangeSpeed => WheelAction::ChangeSpeed,
+            },
+            click: match mouse.click {
+                ClickDto::PlayPause => ClickAction::PlayPause,
+                ClickDto::Nothing => ClickAction::Nothing,
+            },
+            double_click: match mouse.double_click {
+                DoubleClickDto::Nothing => DoubleClickAction::Nothing,
+                DoubleClickDto::NextSection => DoubleClickAction::NextSection,
+            },
+        }
+    }
+}
+
+impl Default for MouseSection {
+    fn default() -> Self {
+        MouseActions::default().into()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -119,6 +200,7 @@ impl From<&Settings> for SettingsFile {
                 speed: settings.speed.get(),
                 countdown: settings.countdown,
             },
+            mouse: settings.mouse.into(),
         }
     }
 }
@@ -141,6 +223,7 @@ impl From<SettingsFile> for Settings {
             appearance,
             speed: SpeedLevel::new(file.reading.speed),
             countdown: file.reading.countdown,
+            mouse: file.mouse.into(),
         }
     }
 }
@@ -244,6 +327,20 @@ mod tests {
         assert_eq!(settings.appearance.font_size.points(), FontSize::MAX);
         assert_eq!(settings.appearance.transparency, 1.0);
         assert_eq!(settings.speed.get(), SpeedLevel::MAX);
+    }
+
+    #[test]
+    fn mouse_choices_are_written_in_words() {
+        let mut settings = Settings::default();
+        settings.mouse.wheel = WheelAction::ChangeSpeed;
+        settings.mouse.double_click = DoubleClickAction::NextSection;
+
+        let text = toml::to_string(&SettingsFile::from(&settings)).unwrap();
+
+        assert!(text.contains("wheel = \"change-speed\""), "{text}");
+        assert!(text.contains("double_click = \"next-section\""), "{text}");
+        let back: SettingsFile = toml::from_str(&text).unwrap();
+        assert_eq!(Settings::from(back).mouse, settings.mouse);
     }
 
     #[test]

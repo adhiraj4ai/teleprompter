@@ -132,6 +132,18 @@ impl Reading {
         }
     }
 
+    /// Moves the text by `delta` pixels, as the mouse wheel does. Ignored during the
+    /// Countdown. With `pause`, a playing Reading pauses so Play resumes from here.
+    pub fn scroll_by(&mut self, delta: f32, pause: bool, end_offset: f32) {
+        if matches!(self.phase, Phase::Countdown { .. }) || !delta.is_finite() {
+            return;
+        }
+        if pause && self.phase == Phase::Playing {
+            self.phase = Phase::Paused;
+        }
+        self.seek(self.offset + delta, end_offset);
+    }
+
     /// Jumps by paragraph or Section. Ignored during the Countdown or when there is
     /// nowhere to go.
     pub fn jump(&mut self, jump: Jump, anchors: &Anchors, end_offset: f32) {
@@ -371,5 +383,38 @@ mod tests {
         reading.tick(100.0, FONT, 50.0);
         reading.seek(10.0, 50.0);
         assert_eq!(reading.phase(), Phase::Paused);
+    }
+
+    #[test]
+    fn wheel_scroll_pauses_a_playing_reading_and_moves_the_text() {
+        let mut reading = playing(false);
+        reading.scroll_by(120.0, true, END);
+        assert_eq!(reading.phase(), Phase::Paused);
+        assert_eq!(reading.offset(), 120.0);
+    }
+
+    #[test]
+    fn wheel_scroll_can_keep_playing() {
+        let mut reading = playing(false);
+        reading.scroll_by(120.0, false, END);
+        assert_eq!(reading.phase(), Phase::Playing);
+        assert_eq!(reading.offset(), 120.0);
+    }
+
+    #[test]
+    fn wheel_scroll_is_clamped_to_the_script() {
+        let mut reading = Reading::default();
+        reading.scroll_by(-50.0, true, END);
+        assert_eq!(reading.offset(), 0.0);
+        reading.scroll_by(2.0 * END, true, END);
+        assert_eq!(reading.offset(), END);
+    }
+
+    #[test]
+    fn wheel_scroll_is_ignored_during_the_countdown() {
+        let mut reading = playing(true);
+        reading.scroll_by(120.0, true, END);
+        assert!(matches!(reading.phase(), Phase::Countdown { .. }));
+        assert_eq!(reading.offset(), 0.0);
     }
 }

@@ -6,7 +6,7 @@ use eframe::egui;
 
 use crate::reading::{Anchors, Phase, Reading};
 use crate::script::ScriptDocument;
-use crate::settings::{Appearance, Placement, Point, Size};
+use crate::settings::{Appearance, MouseInput, Placement, Point, Size, WheelNotches};
 
 use super::layout::{Content, Placed, ScriptLayout, TextStyle};
 
@@ -35,6 +35,8 @@ pub enum PrompterEvent {
     Moved(Point),
     /// The saved spot was off screen, so the window went back to top-centre.
     PlacementReset,
+    /// The wheel, a click or a double click over the text.
+    Mouse(MouseInput),
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -63,6 +65,7 @@ pub struct PrompterWindow {
     click_through: Option<bool>,
     placement: Option<Placement>,
     dragging: bool,
+    wheel_notches: WheelNotches,
 }
 
 impl PrompterWindow {
@@ -101,6 +104,8 @@ impl PrompterWindow {
         let [r, g, b, a] = appearance.background_rgba();
         ui.painter()
             .rect_filled(rect, 8.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+        // Claimed before the buttons, so the buttons on top still get their own clicks.
+        self.mouse_input(ui, rect, &mut output.events);
 
         let [r, g, b, _] = appearance.text_rgba();
         let font_size = appearance.font_size.points();
@@ -190,6 +195,29 @@ impl PrompterWindow {
             }
         }
         None
+    }
+
+    /// Turns the wheel, clicks and double clicks over the window into events.
+    fn mouse_input(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        events: &mut Vec<PrompterEvent>,
+    ) {
+        let response = ui.interact(rect, ui.scope_id().with("text"), egui::Sense::click());
+        if response.double_clicked() {
+            events.push(PrompterEvent::Mouse(MouseInput::DoubleClick));
+        } else if response.clicked() {
+            events.push(PrompterEvent::Mouse(MouseInput::Click));
+        }
+        if !response.contains_pointer() {
+            return;
+        }
+        let pixels = ui.input(|i| i.smooth_scroll_delta.y);
+        if pixels != 0.0 {
+            let notches = self.wheel_notches.add(pixels);
+            events.push(PrompterEvent::Mouse(MouseInput::Wheel { pixels, notches }));
+        }
     }
 
     /// Draws the drag strip. Returns the window's new spot when a drag ends.

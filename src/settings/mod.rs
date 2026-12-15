@@ -2,11 +2,15 @@
 //! dependency. Loading and saving live in [`crate::persist`].
 
 mod appearance;
+mod mouse;
 mod placement;
 mod recent;
 mod state;
 
 pub use appearance::{Appearance, FontSize, Rgb};
+pub use mouse::{
+    ClickAction, DoubleClickAction, MouseActions, MouseInput, WheelAction, WheelNotches,
+};
 pub use placement::{Placement, Point, Size};
 pub use recent::RecentScripts;
 pub use state::AppState;
@@ -20,6 +24,7 @@ pub struct Settings {
     pub speed: SpeedLevel,
     /// Count 3-2-1 before scrolling starts.
     pub countdown: bool,
+    pub mouse: MouseActions,
 }
 
 impl Default for Settings {
@@ -28,6 +33,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             speed: SpeedLevel::default(),
             countdown: true,
+            mouse: MouseActions::default(),
         }
     }
 }

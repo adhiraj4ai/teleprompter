@@ -12,7 +12,7 @@ pub use dialogs::{FileDialogs, NativeDialogs};
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::reading::{Anchors, Reading};
 use crate::script::{ScriptDocument, ScriptError, section_starts, section_title};
-use crate::settings::{AppState, Appearance, FontSize, Placement, Settings};
+use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
 use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
 use crate::ui::prompter::{PrompterEvent, PrompterView, PrompterWindow};
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices, prompter};
@@ -67,6 +67,7 @@ pub struct TeleprompterApp {
     edit_buffer: String,
     reading: Reading,
     appearance: Appearance,
+    mouse: MouseActions,
     prompter_window: PrompterWindow,
     /// From the Prompter window's last layout.
     end_offset: f32,
@@ -98,6 +99,7 @@ impl TeleprompterApp {
             edit_buffer: String::new(),
             reading: Reading::new(launch.speed, launch.countdown),
             appearance: launch.appearance,
+            mouse: launch.mouse,
             prompter_window: PrompterWindow::default(),
             end_offset: 0.0,
             anchors: Anchors::default(),
@@ -125,6 +127,7 @@ impl TeleprompterApp {
             appearance: self.appearance.clone(),
             speed: self.reading.speed(),
             countdown: self.reading.countdown_enabled(),
+            mouse: self.mouse,
         }
     }
 
@@ -189,6 +192,10 @@ impl TeleprompterApp {
         &self.appearance
     }
 
+    pub fn mouse(&self) -> MouseActions {
+        self.mouse
+    }
+
     pub fn notices(&self) -> &Notices {
         &self.notices
     }
@@ -227,6 +234,7 @@ impl TeleprompterApp {
             }
             EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
             EditorAction::SetAppearance(appearance) => self.appearance = appearance,
+            EditorAction::SetMouse(mouse) => self.mouse = mouse,
             EditorAction::SaveThenContinue => self.resolve_unsaved(true),
             EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
             EditorAction::OpenLossy => self.open_lossy(),
@@ -395,6 +403,12 @@ impl TeleprompterApp {
                 self.appearance.placement = Placement::Custom(point);
                 return;
             }
+            PrompterEvent::Mouse(input) => {
+                for command in self.mouse.commands(input) {
+                    self.reading.apply(command, &self.anchors, self.end_offset);
+                }
+                return;
+            }
             PrompterEvent::PlacementReset => {
                 self.appearance.placement = Placement::TopCenter;
                 self.notices.info(
@@ -429,6 +443,7 @@ impl eframe::App for TeleprompterApp {
             document: &self.document,
             reading: &self.reading,
             appearance: &self.appearance,
+            mouse: self.mouse,
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
         };

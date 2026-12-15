@@ -6,7 +6,9 @@ use eframe::egui;
 
 use crate::reading::{Jump, Phase, Reading};
 use crate::script::ScriptDocument;
-use crate::settings::{Appearance, FontSize, Placement, Rgb};
+use crate::settings::{
+    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Rgb, WheelAction,
+};
 
 use super::notices::Notices;
 
@@ -30,6 +32,7 @@ pub enum EditorAction {
     FontSmaller,
     FontReset,
     SetAppearance(Appearance),
+    SetMouse(MouseActions),
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
@@ -61,6 +64,7 @@ pub struct EditorView<'a, Next> {
     pub document: &'a ScriptDocument,
     pub reading: &'a Reading,
     pub appearance: &'a Appearance,
+    pub mouse: MouseActions,
     pub pending: Option<&'a PendingChoice<Next>>,
     /// Recently opened Scripts, newest first.
     pub recent: &'a [PathBuf],
@@ -83,6 +87,7 @@ pub fn show<Next>(
         notices.show(ui);
         reading_controls(ui, view.reading, &mut actions);
         appearance_controls(ui, view.appearance, &mut actions);
+        mouse_controls(ui, view.mouse, &mut actions);
     });
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -299,6 +304,52 @@ fn color_picker(ui: &mut egui::Ui, color: &mut Rgb) {
     if ui.color_edit_button_srgb(&mut rgb).changed() {
         *color = Rgb(rgb[0], rgb[1], rgb[2]);
     }
+}
+
+/// The three "what the mouse does over the Prompter" choices.
+fn mouse_controls(ui: &mut egui::Ui, mouse: MouseActions, actions: &mut Vec<EditorAction>) {
+    egui::CollapsingHeader::new("Mouse over the Prompter").show(ui, |ui| {
+        let mut edited = mouse;
+        egui::Grid::new("mouse-actions")
+            .num_columns(2)
+            .show(ui, |ui| {
+                choice(ui, "Wheel", &mut edited.wheel, &WheelAction::ALL, |a| {
+                    a.label()
+                });
+                choice(ui, "Click", &mut edited.click, &ClickAction::ALL, |a| {
+                    a.label()
+                });
+                choice(
+                    ui,
+                    "Double click",
+                    &mut edited.double_click,
+                    &DoubleClickAction::ALL,
+                    |a| a.label(),
+                );
+            });
+        if edited != mouse {
+            actions.push(EditorAction::SetMouse(edited));
+        }
+    });
+}
+
+/// A labelled drop-down row in a two-column grid.
+fn choice<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut T,
+    options: &[T],
+    name: fn(T) -> &'static str,
+) {
+    ui.label(label);
+    egui::ComboBox::from_id_salt(label)
+        .selected_text(name(*value))
+        .show_ui(ui, |ui| {
+            for &option in options {
+                ui.selectable_value(value, option, name(option));
+            }
+        });
+    ui.end_row();
 }
 
 fn choice_dialog<Next>(
