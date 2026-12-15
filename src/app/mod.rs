@@ -19,9 +19,9 @@ use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
 use crate::reading::{Anchors, Command, Jump, Reading};
 use crate::script::{ScriptDocument, ScriptError, section_starts, section_title};
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
-use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
-use crate::ui::prompter::{PrompterEvent, PrompterView, PrompterWindow};
-use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices, prompter};
+use crate::ui::action::{PendingChoice, ShareView, UiAction};
+use crate::ui::player::{Player, PlayerView};
+use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
 const MAX_FRAME_SECONDS: f32 = 0.1;
@@ -33,7 +33,12 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Teleprompter")
-            .with_inner_size([560.0, 680.0])
+            .with_inner_size([960.0, 340.0])
+            .with_min_inner_size([560.0, 220.0])
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_has_shadow(false)
+            .with_resizable(true)
             .with_drag_and_drop(true),
         ..Default::default()
     };
@@ -102,8 +107,9 @@ pub struct TeleprompterApp {
     appearance: Appearance,
     mouse: MouseActions,
     hotkeys: Bindings,
-    prompter_window: PrompterWindow,
-    prompter_visible: bool,
+    player: Player,
+    /// A global hotkey asked to minimise or restore the window.
+    window_toggle_requested: bool,
     /// From the Prompter window's last layout.
     end_offset: f32,
     anchors: Anchors,
@@ -155,8 +161,8 @@ impl TeleprompterApp {
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
-            prompter_window: PrompterWindow::default(),
-            prompter_visible: true,
+            player: Player::default(),
+            window_toggle_requested: false,
             end_offset: 0.0,
             anchors: Anchors::default(),
             notices,
@@ -197,8 +203,10 @@ impl TeleprompterApp {
         &self.hotkeys
     }
 
-    pub fn prompter_visible(&self) -> bool {
-        self.prompter_visible
+    /// True once a hotkey has asked to minimise or restore the window, until the
+    /// window has done it.
+    pub fn window_toggle_requested(&self) -> bool {
+        self.window_toggle_requested
     }
 
     pub fn share_safety(&self) -> ShareSafety {
@@ -276,7 +284,7 @@ impl TeleprompterApp {
                 return;
             }
             HotkeyAction::TogglePrompter => {
-                self.prompter_visible = !self.prompter_visible;
+                self.window_toggle_requested = true;
                 return;
             }
         };
@@ -384,66 +392,75 @@ impl TeleprompterApp {
         self.quit_confirmed
     }
 
-    pub fn handle(&mut self, action: EditorAction) {
+    pub fn handle(&mut self, action: UiAction) {
         match action {
-            EditorAction::Open => self.request(Next::OpenPicked),
-            EditorAction::OpenPath(path) => self.request(Next::OpenPath(path)),
-            EditorAction::New => self.request(Next::New),
-            EditorAction::Quit => self.request(Next::Quit),
-            EditorAction::Save => {
+            UiAction::Open => self.request(Next::OpenPicked),
+            UiAction::OpenPath(path) => self.request(Next::OpenPath(path)),
+            UiAction::New => self.request(Next::New),
+            UiAction::Quit => self.request(Next::Quit),
+            UiAction::Save => {
                 self.save();
             }
-            EditorAction::SaveAs => {
+            UiAction::SaveAs => {
                 self.save_as();
             }
-            EditorAction::TextChanged => self.document.set_text(self.edit_buffer.clone()),
-            EditorAction::TogglePlay => self.reading.toggle_play(),
-            EditorAction::Faster => self.reading.faster(),
-            EditorAction::Slower => self.reading.slower(),
-            EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
-            EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
-            EditorAction::FontLarger => {
-                self.appearance.font_size = self.appearance.font_size.larger()
-            }
-            EditorAction::FontSmaller => {
+            UiAction::TextChanged => self.document.set_text(self.edit_buffer.clone()),
+            UiAction::TogglePlay => self.reading.toggle_play(),
+            UiAction::Faster => self.reading.faster(),
+            UiAction::Slower => self.reading.slower(),
+            UiAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
+            UiAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
+            UiAction::FontLarger => self.appearance.font_size = self.appearance.font_size.larger(),
+            UiAction::FontSmaller => {
                 self.appearance.font_size = self.appearance.font_size.smaller()
             }
-            EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
-            EditorAction::SetAppearance(appearance) => self.appearance = appearance,
-            EditorAction::SetMouse(mouse) => self.mouse = mouse,
-            EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
-            EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
-            EditorAction::SetPrompterVisible(visible) => self.prompter_visible = visible,
-            EditorAction::ShowShareTip => self.pending = Some(PendingChoice::ShareTip),
-            EditorAction::DismissShareTip => {
+            UiAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
+            UiAction::SetAppearance(appearance) => self.appearance = appearance,
+            UiAction::SetMouse(mouse) => self.mouse = mouse,
+            UiAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
+            UiAction::ResetHotkeys => self.hotkeys = Bindings::default(),
+            UiAction::Seek(offset) => self.reading.seek(offset, self.end_offset),
+            UiAction::Mouse(input) => {
+                for command in self.mouse.commands(input) {
+                    self.reading.apply(command, &self.anchors, self.end_offset);
+                }
+            }
+            UiAction::Moved(point) => self.appearance.placement = Placement::Custom(point),
+            UiAction::PlacementReset => {
+                self.appearance.placement = Placement::TopCenter;
+                self.notices
+                    .info("The window's saved spot is off screen, so it moved to the top centre.");
+            }
+            UiAction::ShowShareTip => self.pending = Some(PendingChoice::ShareTip),
+            UiAction::DismissShareTip => {
                 self.pending = None;
                 self.state.share_tip_seen = true;
             }
-            EditorAction::TestShare => self.start_share_test(),
-            EditorAction::AllowPermission => {
+            UiAction::TestShare => self.start_share_test(),
+            UiAction::AllowPermission => {
                 if let Some(PendingChoice::HotkeyPermission { action, binding }) =
                     self.pending.take()
                 {
                     self.set_hotkey(action, Some(binding));
                 }
             }
-            EditorAction::SaveThenContinue => self.resolve_unsaved(true),
-            EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
-            EditorAction::OpenLossy => self.open_lossy(),
-            EditorAction::Resume => {
+            UiAction::SaveThenContinue => self.resolve_unsaved(true),
+            UiAction::DiscardThenContinue => self.resolve_unsaved(false),
+            UiAction::OpenLossy => self.open_lossy(),
+            UiAction::Resume => {
                 if let Some(PendingChoice::Resume { section, .. }) = self.pending.take() {
                     self.resume_to = Some(section);
                 }
             }
-            EditorAction::ClearRecent => self.state.clear_recent(),
-            EditorAction::CancelChoice => self.pending = None,
+            UiAction::ClearRecent => self.state.clear_recent(),
+            UiAction::CancelChoice => self.pending = None,
         }
     }
 
     /// Replaces the editor text, as typing would.
     pub fn edit(&mut self, text: &str) {
         self.edit_buffer = text.to_owned();
-        self.handle(EditorAction::TextChanged);
+        self.handle(UiAction::TextChanged);
     }
 
     /// Runs `next` now, or first asks about unsaved changes.
@@ -583,40 +600,11 @@ impl TeleprompterApp {
         }
     }
 
-    /// Turns what happened in the Prompter window into app actions.
-    pub fn handle_prompter(&mut self, event: PrompterEvent) {
-        let action = match event {
-            PrompterEvent::TogglePlay => EditorAction::TogglePlay,
-            PrompterEvent::FontLarger => EditorAction::FontLarger,
-            PrompterEvent::FontSmaller => EditorAction::FontSmaller,
-            PrompterEvent::FontReset => EditorAction::FontReset,
-            PrompterEvent::Dropped(path) => EditorAction::OpenPath(path),
-            PrompterEvent::Moved(point) => {
-                self.appearance.placement = Placement::Custom(point);
-                return;
-            }
-            PrompterEvent::Mouse(input) => {
-                for command in self.mouse.commands(input) {
-                    self.reading.apply(command, &self.anchors, self.end_offset);
-                }
-                return;
-            }
-            PrompterEvent::PlacementReset => {
-                self.appearance.placement = Placement::TopCenter;
-                self.notices.info(
-                    "The Prompter's saved spot is off screen, so it moved to the top centre.",
-                );
-                return;
-            }
-        };
-        self.handle(action);
-    }
-
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested && !self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.handle(EditorAction::Quit);
+            self.handle(UiAction::Quit);
         }
         if self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -631,41 +619,36 @@ impl eframe::App for TeleprompterApp {
         self.reading
             .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
-        let view = EditorView {
+        let view = PlayerView {
             document: &self.document,
             reading: &self.reading,
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
-            prompter_visible: self.prompter_visible,
-            share: editor::ShareView {
+            share: ShareView {
                 safety: self.share_safety,
                 test_available: self.share_tester.available(),
                 test_running: self.share_test.is_some(),
             },
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
+            end_offset: self.end_offset,
+            anchors: &self.anchors,
         };
-        let actions = editor::show(ui, view, &mut self.edit_buffer, &mut self.notices);
-        for action in actions {
+        let output = self
+            .player
+            .show(ui, view, &mut self.edit_buffer, &mut self.notices);
+        if let Some(stage) = output.stage {
+            self.apply_layout(stage.end_offset, stage.anchors);
+        }
+        for action in output.actions {
             self.handle(action);
         }
-
-        let view = PrompterView {
-            document: &self.document,
-            reading: &self.reading,
-            appearance: &self.appearance,
-            visible: self.prompter_visible,
-            share_badge: self.share_safety.needs_badge(),
-        };
-        let prompter = self.prompter_window.show(&ctx, view);
-        self.apply_layout(prompter.end_offset, prompter.anchors);
-        for event in prompter.events {
-            self.handle_prompter(event);
+        if std::mem::take(&mut self.window_toggle_requested) {
+            crate::ui::window::toggle_minimised(&ctx);
         }
 
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
-        self.exclusion.ensure(&ctx, prompter::viewport_id());
         self.run_hotkeys();
         self.poll_share_test();
         if self.share_test.is_some() {

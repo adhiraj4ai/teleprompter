@@ -36,7 +36,7 @@ Share and watch from a second device. Note the OS version and app version tested
       "Hidden from screen shares".
 - [ ] Where it says "Hidden where macOS allows", note which modes leak and check that the
       tip and README still describe it truthfully.
-- [ ] macOS: **Help › Test my share** asks for Screen Recording only when clicked, and its
+- [ ] macOS: **Settings › Screen sharing › Test my share** asks for Screen Recording only when clicked, and its
       result matches what the second device saw.
 
 ## 4. Reading
@@ -55,7 +55,7 @@ Share and watch from a second device. Note the OS version and app version tested
 ## 6. Hotkeys
 
 - [ ] Every default global hotkey works with another app focused (⌃⌥ / Ctrl+Alt).
-- [ ] Space plays and pauses only when the Prompter window is focused.
+- [ ] Space plays and pauses only when the Teleprompter window is focused.
 - [ ] Rebinding works, a taken combination is refused, and a clash shows an error.
 - [ ] macOS: binding a media key explains the Accessibility permission first.
 - [ ] A keyboard-style foot pedal or clicker works after rebinding, if one is at hand.

@@ -9,15 +9,15 @@ pub enum Os {
     Other,
 }
 
-/// How much the app can promise about keeping its windows out of shares.
+/// How much the app can promise about keeping its window out of shares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareSafety {
-    /// The OS excludes the windows from capture (Windows 10 2004 and later).
+    /// The OS excludes the window from capture (Windows 10 2004 and later).
     Hidden,
-    /// The windows ask to be excluded, but some capture paths ignore it
+    /// The window asks to be excluded, but some capture paths ignore it
     /// (macOS 15+ ScreenCaptureKit captures them anyway).
     HiddenWhereAllowed,
-    /// The windows will show in shares.
+    /// The window will show in shares.
     MayBeVisible,
 }
 
@@ -70,16 +70,14 @@ impl ShareSafety {
     /// The longer explanation behind the status.
     pub fn explanation(self) -> &'static str {
         match self {
-            ShareSafety::Hidden => {
-                "Windows keeps both windows out of screen shares and recordings."
-            }
+            ShareSafety::Hidden => "Windows keeps the window out of screen shares and recordings.",
             ShareSafety::HiddenWhereAllowed => {
-                "Both windows ask macOS to stay out of shares, but on macOS 15 and later some \
-                 apps capture them anyway when you share your entire screen."
+                "The window asks macOS to stay out of shares, but on macOS 15 and later some \
+                 apps capture it anyway when you share your entire screen."
             }
             ShareSafety::MayBeVisible => {
-                "This system can't keep the windows out of shares (Windows 10 before version \
-                 2004, or an unsupported OS). Anyone watching your shared screen may see them."
+                "This system can't keep the window out of shares (Windows 10 before version \
+                 2004, or an unsupported OS). Anyone watching your shared screen may see it."
             }
         }
     }

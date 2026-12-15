@@ -5,7 +5,7 @@ use eframe::egui;
 
 use crate::hotkeys::{Binding, Bindings, HotkeyAction, Key, Modifiers};
 
-use super::editor::EditorAction;
+use super::action::UiAction;
 
 /// Which action, if any, is waiting for a key combination.
 fn capture_id() -> egui::Id {
@@ -28,7 +28,7 @@ fn set_capturing(ctx: &egui::Context, action: Option<HotkeyAction>) {
 /// While an action waits for keys, takes the next key press (so it doesn't also trigger
 /// an editor shortcut) and turns it into a rebind. Escape cancels.
 /// Call before anything else reads this frame's keys.
-pub fn capture_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+pub fn capture_keys(ctx: &egui::Context, actions: &mut Vec<UiAction>) {
     let Some(action) = capturing(ctx) else {
         return;
     };
@@ -58,12 +58,12 @@ pub fn capture_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     // Keys with no hotkey equivalent are ignored rather than half-bound.
     if let Some(key) = from_egui_key(key) {
         let binding = Binding::new(from_egui_modifiers(modifiers), key);
-        actions.push(EditorAction::SetHotkey(action, Some(binding)));
+        actions.push(UiAction::SetHotkey(action, Some(binding)));
     }
 }
 
-pub fn controls(ui: &mut egui::Ui, bindings: &Bindings, actions: &mut Vec<EditorAction>) {
-    egui::CollapsingHeader::new("Global hotkeys").show(ui, |ui| {
+pub fn controls(ui: &mut egui::Ui, bindings: &Bindings, actions: &mut Vec<UiAction>) {
+    egui::CollapsingHeader::new(egui::RichText::new("Global hotkeys").strong()).show(ui, |ui| {
         ui.label("These work while another app is in front. Click one to change it.");
         let waiting = capturing(ui.ctx());
         egui::Grid::new("hotkeys").num_columns(3).show(ui, |ui| {
@@ -75,7 +75,7 @@ pub fn controls(ui: &mut egui::Ui, bindings: &Bindings, actions: &mut Vec<Editor
             media_keys(ui, action, actions);
         }
         if ui.button("Reset to defaults").clicked() {
-            actions.push(EditorAction::ResetHotkeys);
+            actions.push(UiAction::ResetHotkeys);
         }
     });
 }
@@ -85,7 +85,7 @@ fn row(
     action: HotkeyAction,
     binding: Option<Binding>,
     waiting: Option<HotkeyAction>,
-    actions: &mut Vec<EditorAction>,
+    actions: &mut Vec<UiAction>,
 ) {
     ui.label(action.label());
     let text = if waiting == Some(action) {
@@ -99,13 +99,13 @@ fn row(
     }
     let clear = ui.add_enabled(binding.is_some(), egui::Button::new("✕"));
     if clear.on_hover_text("No hotkey").clicked() {
-        actions.push(EditorAction::SetHotkey(action, None));
+        actions.push(UiAction::SetHotkey(action, None));
     }
     ui.end_row();
 }
 
 /// Media keys can't be typed into a text field, so they are offered as buttons.
-fn media_keys(ui: &mut egui::Ui, action: HotkeyAction, actions: &mut Vec<EditorAction>) {
+fn media_keys(ui: &mut egui::Ui, action: HotkeyAction, actions: &mut Vec<UiAction>) {
     ui.horizontal(|ui| {
         ui.label("Or a media key:");
         for (label, key) in [
@@ -116,7 +116,7 @@ fn media_keys(ui: &mut egui::Ui, action: HotkeyAction, actions: &mut Vec<EditorA
             if ui.button(label).clicked() {
                 set_capturing(ui.ctx(), None);
                 let binding = Binding::new(Modifiers::NONE, key);
-                actions.push(EditorAction::SetHotkey(action, Some(binding)));
+                actions.push(UiAction::SetHotkey(action, Some(binding)));
             }
         }
     });
@@ -245,7 +245,7 @@ mod tests {
         };
         assert_eq!(
             actions,
-            [EditorAction::SetHotkey(
+            [UiAction::SetHotkey(
                 HotkeyAction::Faster,
                 Some(Binding::new(shift, Key::F8))
             )]

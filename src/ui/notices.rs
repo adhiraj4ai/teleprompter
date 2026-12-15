@@ -14,7 +14,7 @@ pub struct Notice {
     pub text: String,
 }
 
-/// A queue of dismissible notices shown at the top of the editor window.
+/// A queue of dismissible notices shown at the top of the window.
 #[derive(Default)]
 pub struct Notices {
     items: Vec<Notice>,

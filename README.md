@@ -12,12 +12,12 @@ A desktop teleprompter, written in Rust with egui, that stays out of your screen
 
 ## Screen sharing
 
-Both windows ask the OS to keep them out of screen shares and recordings.
+The window asks the OS to keep it out of screen shares and recordings.
 
 - Windows 10 version 2004 (build 19041) and later: they are hidden.
 - macOS: "hidden where macOS allows". On macOS 15 and later, apps that use ScreenCaptureKit
   can still capture them when you share the entire screen. Share a window or app instead, or
-  keep the Prompter on a display you don't share. Help › Test my share checks your Mac.
+  keep the Prompter on a display you don't share. Settings › Screen sharing › Test my share checks your Mac.
 - Older Windows and Linux: the Prompter shows a "May be visible in shares" badge.
 
 ## Where settings are kept

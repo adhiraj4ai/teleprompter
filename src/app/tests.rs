@@ -151,7 +151,7 @@ fn opening_a_script_replaces_the_document_and_editor_text() {
     let path = file(&dir, "talk.txt", "Hi.");
     let mut app = app(FakeDialogs::opening(Some(path)));
 
-    app.handle(EditorAction::Open);
+    app.handle(UiAction::Open);
 
     assert_eq!(app.document().display_name(), "talk.txt");
     assert_eq!(app.edit_buffer, "Hi.");
@@ -161,7 +161,7 @@ fn opening_a_script_replaces_the_document_and_editor_text() {
 #[test]
 fn a_failed_open_becomes_a_notice_and_keeps_the_document() {
     let mut app = app(FakeDialogs::opening(Some("/nope/missing.txt".into())));
-    app.handle(EditorAction::Open);
+    app.handle(UiAction::Open);
     assert_eq!(app.document().display_name(), "Untitled");
     assert_eq!(app.notices().items().len(), 1);
 }
@@ -169,16 +169,16 @@ fn a_failed_open_becomes_a_notice_and_keeps_the_document() {
 #[test]
 fn cancelling_the_dialog_does_nothing() {
     let mut app = app(FakeDialogs::opening(None));
-    app.handle(EditorAction::Open);
+    app.handle(UiAction::Open);
     assert!(app.notices().items().is_empty());
 }
 
 #[test]
 fn controls_reach_the_reading() {
     let mut app = app(FakeDialogs::default());
-    app.handle(EditorAction::Faster);
-    app.handle(EditorAction::SetCountdown(false));
-    app.handle(EditorAction::TogglePlay);
+    app.handle(UiAction::Faster);
+    app.handle(UiAction::SetCountdown(false));
+    app.handle(UiAction::TogglePlay);
     assert_eq!(app.reading().speed().get(), 6);
     assert_eq!(app.reading().phase(), Phase::Playing);
 }
@@ -203,14 +203,14 @@ fn opening_with_unsaved_changes_asks_first() {
     let mut app = app(FakeDialogs::default());
     app.edit("unsaved");
 
-    app.handle(EditorAction::OpenPath(other.clone()));
+    app.handle(UiAction::OpenPath(other.clone()));
     assert!(matches!(
         app.pending(),
         Some(PendingChoice::UnsavedChanges { .. })
     ));
     assert_eq!(app.document().text(), "unsaved");
 
-    app.handle(EditorAction::DiscardThenContinue);
+    app.handle(UiAction::DiscardThenContinue);
     assert_eq!(app.document().text(), "Other");
     assert!(app.pending().is_none());
 }
@@ -219,8 +219,8 @@ fn opening_with_unsaved_changes_asks_first() {
 fn cancel_keeps_the_unsaved_script() {
     let mut app = app(FakeDialogs::default());
     app.edit("unsaved");
-    app.handle(EditorAction::New);
-    app.handle(EditorAction::CancelChoice);
+    app.handle(UiAction::New);
+    app.handle(UiAction::CancelChoice);
     assert_eq!(app.document().text(), "unsaved");
     assert!(app.pending().is_none());
 }
@@ -232,8 +232,8 @@ fn save_then_continue_saves_an_untitled_script_via_save_as() {
     let mut app = app(FakeDialogs::saving(Some(target.clone())));
     app.edit("# Draft");
 
-    app.handle(EditorAction::New);
-    app.handle(EditorAction::SaveThenContinue);
+    app.handle(UiAction::New);
+    app.handle(UiAction::SaveThenContinue);
 
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Draft");
     assert_eq!(app.document().display_name(), "Untitled");
@@ -244,8 +244,8 @@ fn save_then_continue_saves_an_untitled_script_via_save_as() {
 fn cancelling_save_as_during_save_then_continue_does_not_continue() {
     let mut app = app(FakeDialogs::saving(None));
     app.edit("keep me");
-    app.handle(EditorAction::New);
-    app.handle(EditorAction::SaveThenContinue);
+    app.handle(UiAction::New);
+    app.handle(UiAction::SaveThenContinue);
     assert_eq!(app.document().text(), "keep me");
 }
 
@@ -253,16 +253,16 @@ fn cancelling_save_as_during_save_then_continue_does_not_continue() {
 fn quit_with_unsaved_changes_waits_for_an_answer() {
     let mut app = app(FakeDialogs::default());
     app.edit("unsaved");
-    app.handle(EditorAction::Quit);
+    app.handle(UiAction::Quit);
     assert!(!app.quit_confirmed());
-    app.handle(EditorAction::DiscardThenContinue);
+    app.handle(UiAction::DiscardThenContinue);
     assert!(app.quit_confirmed());
 }
 
 #[test]
 fn quit_without_changes_is_immediate() {
     let mut app = app(FakeDialogs::default());
-    app.handle(EditorAction::Quit);
+    app.handle(UiAction::Quit);
     assert!(app.quit_confirmed());
 }
 
@@ -274,7 +274,7 @@ fn save_writes_back_to_the_open_file() {
     app.open_path(&path);
     app.edit("new");
 
-    app.handle(EditorAction::Save);
+    app.handle(UiAction::Save);
 
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     assert!(!app.document().is_dirty());
@@ -284,7 +284,7 @@ fn save_writes_back_to_the_open_file() {
 fn a_failed_save_is_a_notice() {
     let mut app = app(FakeDialogs::saving(Some("/no/such/dir/x.md".into())));
     app.edit("text");
-    app.handle(EditorAction::Save);
+    app.handle(UiAction::Save);
     assert_eq!(app.notices().items().len(), 1);
     assert!(app.document().is_dirty());
 }
@@ -302,7 +302,7 @@ fn unreadable_bytes_offer_a_lossy_open() {
         Some(PendingChoice::OpenLossy { .. })
     ));
 
-    app.handle(EditorAction::OpenLossy);
+    app.handle(UiAction::OpenLossy);
     assert_eq!(app.document().text(), "a\u{FFFD}");
     assert_eq!(app.notices().items().len(), 1);
 }
@@ -312,7 +312,7 @@ fn opening_a_new_script_restarts_the_reading_but_keeps_speed() {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "talk.txt", "x");
     let mut app = app(FakeDialogs::default());
-    app.handle(EditorAction::Faster);
+    app.handle(UiAction::Faster);
     app.reading.seek(50.0, 100.0);
 
     app.open_path(&path);
@@ -327,22 +327,22 @@ fn jump_actions_use_the_last_layout() {
     app.anchors = Anchors::new(vec![0.0, 60.0, 120.0], vec![0.0, 120.0]);
     app.end_offset = 150.0;
 
-    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.handle(UiAction::Jump(crate::reading::Jump::NextSection));
     assert_eq!(app.reading().offset(), 120.0);
-    app.handle(EditorAction::Jump(crate::reading::Jump::PreviousParagraph));
+    app.handle(UiAction::Jump(crate::reading::Jump::PreviousParagraph));
     assert_eq!(app.reading().offset(), 60.0);
 }
 
 #[test]
 fn font_shortcuts_change_the_prompter_font_within_limits() {
     let mut app = app(FakeDialogs::default());
-    app.handle(EditorAction::FontLarger);
+    app.handle(UiAction::FontLarger);
     assert_eq!(app.appearance().font_size.points(), 44.0);
     for _ in 0..40 {
-        app.handle_prompter(PrompterEvent::FontSmaller);
+        app.handle(UiAction::FontSmaller);
     }
     assert_eq!(app.appearance().font_size.points(), FontSize::MIN);
-    app.handle_prompter(PrompterEvent::FontReset);
+    app.handle(UiAction::FontReset);
     assert_eq!(app.appearance().font_size, FontSize::DEFAULT);
 }
 
@@ -350,7 +350,7 @@ fn font_shortcuts_change_the_prompter_font_within_limits() {
 fn dragging_the_prompter_makes_a_custom_placement() {
     let mut app = app(FakeDialogs::default());
     let point = crate::settings::Point { x: 10.0, y: 20.0 };
-    app.handle_prompter(PrompterEvent::Moved(point));
+    app.handle(UiAction::Moved(point));
     assert_eq!(app.appearance().placement, Placement::Custom(point));
 }
 
@@ -360,7 +360,7 @@ fn appearance_changes_from_the_editor_are_applied() {
     let mut changed = app.appearance().clone();
     changed.mirror = true;
     changed.always_on_top = false;
-    app.handle(EditorAction::SetAppearance(changed.clone()));
+    app.handle(UiAction::SetAppearance(changed.clone()));
     assert_eq!(app.appearance(), &changed);
 }
 
@@ -369,7 +369,7 @@ fn a_file_dropped_on_the_prompter_opens() {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "dropped.md", "# Hi");
     let mut app = app(FakeDialogs::default());
-    app.handle_prompter(PrompterEvent::Dropped(path));
+    app.handle(UiAction::OpenPath(path));
     assert_eq!(app.document().display_name(), "dropped.md");
 }
 
@@ -429,7 +429,7 @@ fn only_changed_settings_are_written() {
     app.persist();
     assert_eq!(store.0.borrow().saves, 0, "nothing changed yet");
 
-    app.handle(EditorAction::Faster);
+    app.handle(UiAction::Faster);
     app.persist();
     app.persist();
 
@@ -447,7 +447,7 @@ fn a_failed_save_becomes_a_notice() {
     store.0.borrow_mut().fail_saves = true;
     let mut app = app_with(FakeDialogs::default(), store);
 
-    app.handle(EditorAction::FontLarger);
+    app.handle(UiAction::FontLarger);
     app.persist();
 
     assert_eq!(app.notices().items().len(), 1);
@@ -479,7 +479,7 @@ fn saving_as_a_new_file_adds_it_to_the_recent_list() {
     let mut app = app(FakeDialogs::saving(Some(target.clone())));
     app.edit("Hello");
 
-    app.handle(EditorAction::Save);
+    app.handle(UiAction::Save);
 
     assert_eq!(app.state().recent.paths(), [target]);
 }
@@ -492,9 +492,9 @@ fn a_recent_script_that_is_gone_is_dropped_with_a_notice() {
     app.open_path(&path);
     let remembered = app.state().recent.paths()[0].clone();
     std::fs::remove_file(&path).unwrap();
-    app.handle(EditorAction::New);
+    app.handle(UiAction::New);
 
-    app.handle(EditorAction::OpenPath(remembered));
+    app.handle(UiAction::OpenPath(remembered));
 
     assert!(app.state().recent.paths().is_empty());
     assert!(notice_texts(&app)[0].contains("removed from Open Recent"));
@@ -507,7 +507,7 @@ fn clear_recent_empties_the_list() {
     let mut app = app(FakeDialogs::default());
     app.open_path(&path);
 
-    app.handle(EditorAction::ClearRecent);
+    app.handle(UiAction::ClearRecent);
 
     assert!(app.state().recent.paths().is_empty());
 }
@@ -521,8 +521,8 @@ fn the_section_being_read_is_remembered() {
     let (end, anchors) = sectioned_layout();
     app.apply_layout(end, anchors.clone());
 
-    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
-    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.handle(UiAction::Jump(crate::reading::Jump::NextSection));
+    app.handle(UiAction::Jump(crate::reading::Jump::NextSection));
     app.apply_layout(end, anchors);
 
     let path = path.canonicalize().unwrap();
@@ -560,7 +560,7 @@ fn reopening_offers_to_resume_from_the_last_section() {
 fn resuming_moves_to_that_section_once_the_layout_is_known() {
     let (_dir, mut app) = reopen_at_section(1);
 
-    app.handle(EditorAction::Resume);
+    app.handle(UiAction::Resume);
     let (end, anchors) = sectioned_layout();
     app.apply_layout(end, anchors);
 
@@ -577,7 +577,7 @@ fn starting_from_the_top_keeps_the_offset_and_the_position_is_not_overwritten_wh
     app.apply_layout(end, anchors.clone());
     assert_eq!(app.state().section(&path), Some(1), "still asking");
 
-    app.handle(EditorAction::CancelChoice);
+    app.handle(UiAction::CancelChoice);
     app.apply_layout(end, anchors);
     assert_eq!(app.reading().offset(), 0.0);
     assert_eq!(app.state().section(&path), None);
@@ -611,12 +611,9 @@ fn no_resume_is_offered_when_the_section_is_the_top_of_the_script() {
 #[test]
 fn an_off_screen_spot_resets_to_top_centre_with_a_notice() {
     let mut app = app(FakeDialogs::default());
-    app.handle_prompter(PrompterEvent::Moved(crate::settings::Point {
-        x: 9e3,
-        y: 0.0,
-    }));
+    app.handle(UiAction::Moved(crate::settings::Point { x: 9e3, y: 0.0 }));
 
-    app.handle_prompter(PrompterEvent::PlacementReset);
+    app.handle(UiAction::PlacementReset);
 
     assert_eq!(app.appearance().placement, Placement::TopCenter);
     assert_eq!(app.notices().items().len(), 1);
@@ -626,8 +623,8 @@ fn an_off_screen_spot_resets_to_top_centre_with_a_notice() {
 
 use crate::settings::{DoubleClickAction, MouseInput, WheelAction};
 
-fn wheel(pixels: f32, notches: i32) -> PrompterEvent {
-    PrompterEvent::Mouse(MouseInput::Wheel { pixels, notches })
+fn wheel(pixels: f32, notches: i32) -> UiAction {
+    UiAction::Mouse(MouseInput::Wheel { pixels, notches })
 }
 
 /// An app showing [`SECTIONED`] with its layout known, playing.
@@ -638,8 +635,8 @@ fn playing_app(store: MemoryStore) -> (tempfile::TempDir, TeleprompterApp) {
     app.open_path(&path);
     let (end, anchors) = sectioned_layout();
     app.apply_layout(end, anchors);
-    app.handle(EditorAction::SetCountdown(false));
-    app.handle(EditorAction::TogglePlay);
+    app.handle(UiAction::SetCountdown(false));
+    app.handle(UiAction::TogglePlay);
     (dir, app)
 }
 
@@ -647,7 +644,7 @@ fn playing_app(store: MemoryStore) -> (tempfile::TempDir, TeleprompterApp) {
 fn by_default_the_wheel_pauses_and_scrolls() {
     let (_dir, mut app) = playing_app(MemoryStore::default());
 
-    app.handle_prompter(wheel(-80.0, -1));
+    app.handle(wheel(-80.0, -1));
 
     assert_eq!(app.reading().phase(), Phase::Paused);
     assert_eq!(app.reading().offset(), 80.0);
@@ -660,9 +657,9 @@ fn the_wheel_can_change_speed_instead() {
         wheel: WheelAction::ChangeSpeed,
         ..app.mouse()
     };
-    app.handle(EditorAction::SetMouse(mouse));
+    app.handle(UiAction::SetMouse(mouse));
 
-    app.handle_prompter(wheel(100.0, 2));
+    app.handle(wheel(100.0, 2));
 
     assert_eq!(app.reading().phase(), Phase::Playing);
     assert_eq!(app.reading().offset(), 0.0);
@@ -673,7 +670,7 @@ fn the_wheel_can_change_speed_instead() {
 fn a_click_plays_and_pauses_by_default() {
     let (_dir, mut app) = playing_app(MemoryStore::default());
 
-    app.handle_prompter(PrompterEvent::Mouse(MouseInput::Click));
+    app.handle(UiAction::Mouse(MouseInput::Click));
 
     assert_eq!(app.reading().phase(), Phase::Paused);
 }
@@ -681,15 +678,15 @@ fn a_click_plays_and_pauses_by_default() {
 #[test]
 fn a_double_click_can_jump_to_the_next_section() {
     let (_dir, mut app) = playing_app(MemoryStore::default());
-    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+    app.handle(UiAction::Mouse(MouseInput::DoubleClick));
     assert_eq!(app.reading().offset(), 0.0, "does nothing by default");
 
     let mouse = MouseActions {
         double_click: DoubleClickAction::NextSection,
         ..app.mouse()
     };
-    app.handle(EditorAction::SetMouse(mouse));
-    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+    app.handle(UiAction::SetMouse(mouse));
+    app.handle(UiAction::Mouse(MouseInput::DoubleClick));
 
     assert_eq!(app.reading().offset(), 100.0);
 }
@@ -702,7 +699,7 @@ fn mouse_choices_are_saved_and_restored() {
         wheel: WheelAction::ScrollAndKeepPlaying,
         ..MouseActions::default()
     };
-    app.handle(EditorAction::SetMouse(mouse));
+    app.handle(UiAction::SetMouse(mouse));
     app.persist();
 
     let relaunched = app_with(FakeDialogs::default(), store);
@@ -731,7 +728,7 @@ fn hotkeys_are_registered_once_and_again_after_a_change() {
     app.run_hotkeys();
     assert_eq!(hotkeys.0.borrow().registrations, [Bindings::default()]);
 
-    app.handle(EditorAction::SetHotkey(
+    app.handle(UiAction::SetHotkey(
         HotkeyAction::Faster,
         Some(ctrl_alt(Key::F5)),
     ));
@@ -793,19 +790,17 @@ fn hotkeys_toggle_click_through_and_the_prompter() {
     app.hotkey(HotkeyAction::ToggleClickThrough);
     app.hotkey(HotkeyAction::TogglePrompter);
     assert!(app.appearance().click_through);
-    assert!(!app.prompter_visible());
+    assert!(app.window_toggle_requested());
 
     app.hotkey(HotkeyAction::ToggleClickThrough);
-    app.handle(EditorAction::SetPrompterVisible(true));
     assert!(!app.appearance().click_through);
-    assert!(app.prompter_visible());
 }
 
 #[test]
 fn a_binding_already_in_use_is_refused_with_a_notice() {
     let mut app = app(FakeDialogs::default());
 
-    app.handle(EditorAction::SetHotkey(
+    app.handle(UiAction::SetHotkey(
         HotkeyAction::Slower,
         Some(ctrl_alt(Key::Up)),
     ));
@@ -819,10 +814,7 @@ fn space_alone_cannot_become_a_global_hotkey() {
     let mut app = app(FakeDialogs::default());
     let space = Binding::new(Modifiers::NONE, Key::Space);
 
-    app.handle(EditorAction::SetHotkey(
-        HotkeyAction::PlayPause,
-        Some(space),
-    ));
+    app.handle(UiAction::SetHotkey(HotkeyAction::PlayPause, Some(space)));
 
     assert_eq!(app.hotkeys(), &Bindings::default());
     assert_eq!(app.notices().items().len(), 1);
@@ -833,10 +825,7 @@ fn media_keys_ask_first_only_where_they_need_a_permission() {
     let mut app = app(FakeDialogs::default());
     let media = Binding::new(Modifiers::NONE, Key::MediaPlayPause);
 
-    app.handle(EditorAction::SetHotkey(
-        HotkeyAction::PlayPause,
-        Some(media),
-    ));
+    app.handle(UiAction::SetHotkey(HotkeyAction::PlayPause, Some(media)));
 
     if cfg!(target_os = "macos") {
         assert_eq!(
@@ -847,7 +836,7 @@ fn media_keys_ask_first_only_where_they_need_a_permission() {
             })
         );
         assert_ne!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
-        app.handle(EditorAction::AllowPermission);
+        app.handle(UiAction::AllowPermission);
     }
     assert!(app.pending().is_none());
     assert_eq!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
@@ -857,12 +846,12 @@ fn media_keys_ask_first_only_where_they_need_a_permission() {
 fn hotkeys_are_saved_and_reset_to_defaults() {
     let store = MemoryStore::default();
     let mut app = app_with(FakeDialogs::default(), store.clone());
-    app.handle(EditorAction::SetHotkey(HotkeyAction::TogglePrompter, None));
+    app.handle(UiAction::SetHotkey(HotkeyAction::TogglePrompter, None));
     app.persist();
     let relaunched = app_with(FakeDialogs::default(), store);
     assert_eq!(relaunched.hotkeys().get(HotkeyAction::TogglePrompter), None);
 
-    app.handle(EditorAction::ResetHotkeys);
+    app.handle(UiAction::ResetHotkeys);
     assert_eq!(app.hotkeys(), &Bindings::default());
 }
 
@@ -919,7 +908,7 @@ fn the_share_tip_shows_once_on_first_launch() {
     );
     assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
 
-    app.handle(EditorAction::DismissShareTip);
+    app.handle(UiAction::DismissShareTip);
     app.persist();
     assert!(app.pending().is_none());
 
@@ -940,7 +929,7 @@ fn the_share_tip_is_skipped_where_exclusion_is_a_real_promise() {
 #[test]
 fn the_share_tip_can_be_shown_again_from_help() {
     let mut app = app(FakeDialogs::default());
-    app.handle(EditorAction::ShowShareTip);
+    app.handle(UiAction::ShowShareTip);
     assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
 }
 
@@ -949,7 +938,7 @@ fn a_share_test_result_becomes_a_notice() {
     let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterVisible)));
     let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
 
-    app.handle(EditorAction::TestShare);
+    app.handle(UiAction::TestShare);
     app.poll_share_test();
 
     assert!(!app.share_test_running());
@@ -963,7 +952,7 @@ fn a_hidden_prompter_is_reported_as_good_news() {
     let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterHidden)));
     let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
 
-    app.handle(EditorAction::TestShare);
+    app.handle(UiAction::TestShare);
     app.poll_share_test();
 
     let notice = &app.notices().items()[0];
@@ -978,8 +967,8 @@ fn a_share_test_that_never_answers_ends_with_an_error() {
         FakeShareTest(None),
     );
 
-    app.handle(EditorAction::TestShare);
-    app.handle(EditorAction::TestShare);
+    app.handle(UiAction::TestShare);
+    app.handle(UiAction::TestShare);
     app.poll_share_test();
 
     // The fake dropped its callback without answering: that ends the test with an error.
@@ -992,8 +981,19 @@ fn a_refused_permission_explains_where_to_allow_it() {
     let tester = FakeShareTest(Some(Err(ShareTestError::PermissionDenied)));
     let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
 
-    app.handle(EditorAction::TestShare);
+    app.handle(UiAction::TestShare);
     app.poll_share_test();
 
     assert!(notice_texts(&app)[0].contains("Screen Recording"));
+}
+
+#[test]
+fn the_progress_bar_seeks_within_the_script() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle(UiAction::Seek(250.0));
+    assert_eq!(app.reading().offset(), 250.0);
+
+    app.handle(UiAction::Seek(9_999.0));
+    assert_eq!(app.reading().offset(), 600.0, "clamped to the end");
 }

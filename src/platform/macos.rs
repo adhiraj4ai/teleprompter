@@ -1,6 +1,6 @@
 //! The macOS share test, using ScreenCaptureKit.
 //!
-//! ScreenCaptureKit lists every window it is willing to capture. If the Prompter window
+//! ScreenCaptureKit lists every window it is willing to capture. If the app's window
 //! is on that list, an entire-screen share can show it.
 
 use std::sync::Mutex;
@@ -13,9 +13,6 @@ use super::share_test::{ShareTestError, ShareTestOutcome, ShareTestResult, Share
 
 /// `SCStreamErrorUserDeclined`: the presenter refused Screen Recording permission.
 const USER_DECLINED: isize = -3801;
-
-/// Title prefix of the Prompter window.
-const PROMPTER_TITLE: &str = "Prompter";
 
 pub struct ScreenCaptureKitTest;
 
@@ -64,11 +61,10 @@ unsafe fn read_result(content: *mut SCShareableContent, error: *mut NSError) -> 
     let windows = unsafe { content.windows() };
     for index in 0..windows.count() {
         let window = windows.objectAtIndex(index);
+        // The app has one window, so any capturable window of this process is the Prompter.
         let ours = unsafe { window.owningApplication() }
             .is_some_and(|app| u32::try_from(unsafe { app.processID() }) == Ok(our_pid));
-        let is_prompter = unsafe { window.title() }
-            .is_some_and(|title| title.to_string().starts_with(PROMPTER_TITLE));
-        if ours && is_prompter {
+        if ours {
             return Ok(ShareTestOutcome::PrompterVisible);
         }
     }
