@@ -1,5 +1,7 @@
 //! The editor window (the root viewport): menu, Reading controls and the Script.
 
+use std::path::PathBuf;
+
 use eframe::egui;
 
 use crate::reading::{Phase, Reading};
@@ -11,38 +13,139 @@ use super::notices::Notices;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorAction {
     Open,
+    OpenPath(PathBuf),
+    New,
+    Save,
+    SaveAs,
+    Quit,
+    /// The editor buffer changed.
+    TextChanged,
     TogglePlay,
     Faster,
     Slower,
     SetCountdown(bool),
+    SaveThenContinue,
+    DiscardThenContinue,
+    OpenLossy,
+    CancelChoice,
 }
 
-pub fn show(
+/// A question waiting for the presenter's answer before the app goes on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingChoice<Next> {
+    UnsavedChanges { name: String, then: Next },
+    OpenLossy { path: PathBuf },
+}
+
+/// Read-only state the editor window draws.
+pub struct EditorView<'a, Next> {
+    pub document: &'a ScriptDocument,
+    pub reading: &'a Reading,
+    pub pending: Option<&'a PendingChoice<Next>>,
+}
+
+pub fn show<Next>(
     ui: &mut egui::Ui,
-    document: &ScriptDocument,
-    reading: &Reading,
+    view: EditorView<'_, Next>,
+    buffer: &mut String,
     notices: &mut Notices,
 ) -> Vec<EditorAction> {
     let mut actions = Vec::new();
+    let ctx = ui.ctx().clone();
+    set_title(&ctx, view.document);
+    shortcuts(&ctx, &mut actions);
+    dropped_files(&ctx, &mut actions);
+
     egui::Panel::top("menu").show(ui, |ui| {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("Open…").clicked() {
-                    actions.push(EditorAction::Open);
-                }
-            });
-        });
+        menu(ui, &mut actions);
         notices.show(ui);
-        reading_controls(ui, reading, &mut actions);
+        reading_controls(ui, view.reading, &mut actions);
     });
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.heading(document.display_name());
         egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut text = document.text();
-            ui.add_sized(ui.available_size(), egui::TextEdit::multiline(&mut text));
+            let edit = egui::TextEdit::multiline(buffer)
+                .hint_text("Type or paste your Script, or open a .md or .txt file…")
+                .desired_width(f32::INFINITY);
+            if ui.add_sized(ui.available_size(), edit).changed() {
+                actions.push(EditorAction::TextChanged);
+            }
         });
     });
+    if let Some(choice) = view.pending {
+        choice_dialog(&ctx, choice, &mut actions);
+    }
     actions
+}
+
+fn set_title(ctx: &egui::Context, document: &ScriptDocument) {
+    let marker = if document.is_dirty() { "• " } else { "" };
+    let title = format!("{marker}{} — Teleprompter", document.display_name());
+    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+}
+
+fn menu(ui: &mut egui::Ui, actions: &mut Vec<EditorAction>) {
+    egui::MenuBar::new().ui(ui, |ui| {
+        ui.menu_button("File", |ui| {
+            let items = [
+                ("New", EditorAction::New),
+                ("Open…", EditorAction::Open),
+                ("Save", EditorAction::Save),
+                ("Save As…", EditorAction::SaveAs),
+                ("Quit", EditorAction::Quit),
+            ];
+            for (label, action) in items {
+                if ui.button(label).clicked() {
+                    actions.push(action);
+                }
+            }
+        });
+    });
+}
+
+fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    let table = [
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
+            EditorAction::SaveAs,
+        ),
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND, Key::S),
+            EditorAction::Save,
+        ),
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND, Key::O),
+            EditorAction::Open,
+        ),
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND, Key::N),
+            EditorAction::New,
+        ),
+    ];
+    ctx.input_mut(|input| {
+        for (shortcut, action) in table {
+            if input.consume_shortcut(&shortcut) {
+                actions.push(action);
+            }
+        }
+    });
+}
+
+/// Files dropped on a window. Only the first is opened.
+pub fn first_dropped_file(ctx: &egui::Context) -> Option<PathBuf> {
+    ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .find(|p| !p.as_os_str().is_empty())
+    })
+}
+
+fn dropped_files(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+    if let Some(path) = first_dropped_file(ctx) {
+        actions.push(EditorAction::OpenPath(path));
+    }
 }
 
 fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
@@ -66,6 +169,48 @@ fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<Edit
         let mut countdown = reading.countdown_enabled();
         if ui.checkbox(&mut countdown, "3-2-1 countdown").changed() {
             actions.push(EditorAction::SetCountdown(countdown));
+        }
+    });
+}
+
+fn choice_dialog<Next>(
+    ctx: &egui::Context,
+    choice: &PendingChoice<Next>,
+    actions: &mut Vec<EditorAction>,
+) {
+    egui::Modal::new(egui::Id::unique("pending-choice")).show(ctx, |ui| {
+        ui.set_max_width(360.0);
+        match choice {
+            PendingChoice::UnsavedChanges { name, .. } => {
+                ui.heading(format!("Save changes to \"{name}\"?"));
+                ui.label("Your edits will be lost if you don't save them.");
+                ui.horizontal(|ui| {
+                    if ui.button("Save").clicked() {
+                        actions.push(EditorAction::SaveThenContinue);
+                    }
+                    if ui.button("Don't save").clicked() {
+                        actions.push(EditorAction::DiscardThenContinue);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
+            }
+            PendingChoice::OpenLossy { path } => {
+                ui.heading("This file isn't UTF-8 or UTF-16 text");
+                ui.label(format!(
+                    "\"{}\" can still be opened, but characters that can't be read will be replaced.",
+                    path.display()
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Open anyway").clicked() {
+                        actions.push(EditorAction::OpenLossy);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
+            }
         }
     });
 }

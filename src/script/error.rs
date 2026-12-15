@@ -13,6 +13,16 @@ pub enum ScriptError {
         source: std::io::Error,
     },
 
-    #[error("\"{}\" is not valid UTF-8 text.", path.display())]
+    #[error("\"{}\" is not UTF-8 or UTF-16 text.", path.display())]
     InvalidEncoding { path: PathBuf },
+
+    #[error("Could not save \"{}\": {source}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("This Script has not been saved yet. Use Save As to choose where.")]
+    NoPath,
 }

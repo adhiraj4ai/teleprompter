@@ -15,9 +15,11 @@ const CUE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 92, 138);
 const LINK_COLOR: egui::Color32 = egui::Color32::from_rgb(143, 211, 255);
 
 /// What happened in the Prompter window this frame.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct PrompterOutput {
     pub toggle_play: bool,
+    /// A Script file dropped onto the Prompter window.
+    pub dropped_file: Option<std::path::PathBuf>,
     /// Scroll offset that puts the last line on the Reading line, from this frame's layout.
     pub end_offset: f32,
 }
@@ -30,7 +32,8 @@ pub fn show(ctx: &egui::Context, document: &ScriptDocument, reading: &Reading) -
     let builder = egui::ViewportBuilder::default()
         .with_title(format!("Prompter: {}", document.display_name()))
         .with_inner_size([800.0, 300.0])
-        .with_always_on_top();
+        .with_always_on_top()
+        .with_drag_and_drop(true);
 
     ctx.show_viewport_immediate(viewport_id(), builder, |ui, _class| {
         let mut output = PrompterOutput::default();
@@ -62,6 +65,7 @@ pub fn show(ctx: &egui::Context, document: &ScriptDocument, reading: &Reading) -
 
                 output.toggle_play |= play_button(ui, rect, reading.phase());
                 output.toggle_play |= ui.input(|i| i.key_pressed(egui::Key::Space));
+                output.dropped_file = super::editor::first_dropped_file(ui.ctx());
             });
         output
     })

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Decoding tests cover the UTF-8 BOM, UTF-16 LE/BE BOM, invalid UTF-8 → error, and lossy fallback
 - [ ] Saving round-trips text and preserves the original's encoding choice (UTF-8)

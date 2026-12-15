@@ -132,6 +132,14 @@ impl Reading {
         }
     }
 
+    /// Keeps the position inside the Script after it got shorter (for example after an edit).
+    pub fn clamp_to(&mut self, end_offset: f32) {
+        let end_offset = end_offset.max(0.0);
+        if self.offset > end_offset {
+            self.offset = end_offset;
+        }
+    }
+
     /// Advances time by `dt` seconds.
     pub fn tick(&mut self, dt: f32, font_size: f32, end_offset: f32) {
         let dt = dt.max(0.0);
@@ -311,6 +319,16 @@ mod tests {
         let mut counting = playing(true);
         counting.seek(40.0, 100.0);
         assert_eq!(counting.offset(), 0.0);
+    }
+
+    #[test]
+    fn clamp_to_pulls_the_position_back_inside_a_shorter_script() {
+        let mut reading = Reading::default();
+        reading.seek(80.0, 100.0);
+        reading.clamp_to(50.0);
+        assert_eq!(reading.offset(), 50.0);
+        reading.clamp_to(200.0);
+        assert_eq!(reading.offset(), 50.0);
     }
 
     #[test]
