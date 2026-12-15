@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] The Reading state machine (Idle → Countdown → Playing ⇄ Paused → Finished) is a pure module, tested first
 - [ ] Speed level to px/s is scaled by font size, and easing is tested

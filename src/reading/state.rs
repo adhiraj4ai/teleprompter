@@ -1,0 +1,323 @@
+use super::{Eased, SpeedLevel};
+
+pub const COUNTDOWN_SECONDS: f32 = 3.0;
+const SPEED_EASE_SECONDS: f32 = 0.25;
+
+/// Where a Reading is in its life.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    Idle,
+    Countdown { remaining: f32 },
+    Playing,
+    Paused,
+    Finished,
+}
+
+/// One pass through a Script.
+///
+/// `offset` is how far the Script has scrolled, in pixels: 0 puts the first
+/// line on the Reading line, and `end_offset` (from the layout) puts the last
+/// line there.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    phase: Phase,
+    offset: f32,
+    speed: SpeedLevel,
+    speed_px: Eased,
+    countdown_enabled: bool,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self::new(SpeedLevel::default(), true)
+    }
+}
+
+impl Reading {
+    pub fn new(speed: SpeedLevel, countdown_enabled: bool) -> Self {
+        Self {
+            phase: Phase::Idle,
+            offset: 0.0,
+            speed,
+            speed_px: Eased::new(0.0, SPEED_EASE_SECONDS),
+            countdown_enabled,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.offset
+    }
+
+    pub fn speed(&self) -> SpeedLevel {
+        self.speed
+    }
+
+    pub fn countdown_enabled(&self) -> bool {
+        self.countdown_enabled
+    }
+
+    pub fn set_countdown_enabled(&mut self, enabled: bool) {
+        self.countdown_enabled = enabled;
+    }
+
+    /// Whole seconds left in the Countdown, for display (3, 2, 1).
+    pub fn countdown_display(&self) -> Option<u32> {
+        match self.phase {
+            Phase::Countdown { remaining } => Some(remaining.ceil().max(1.0) as u32),
+            _ => None,
+        }
+    }
+
+    /// True while the Script is moving or about to move, so the UI keeps repainting.
+    pub fn is_animating(&self) -> bool {
+        matches!(self.phase, Phase::Countdown { .. } | Phase::Playing)
+    }
+
+    /// Starts or resumes. Resuming from a pause never re-runs the Countdown.
+    pub fn play(&mut self) {
+        self.phase = match self.phase {
+            Phase::Idle => self.start_phase(),
+            Phase::Finished => {
+                self.offset = 0.0;
+                self.start_phase()
+            }
+            Phase::Paused => Phase::Playing,
+            running @ (Phase::Countdown { .. } | Phase::Playing) => running,
+        };
+    }
+
+    /// Pauses playback. Pausing during the Countdown cancels it.
+    pub fn pause(&mut self) {
+        self.phase = match self.phase {
+            Phase::Playing => Phase::Paused,
+            Phase::Countdown { .. } => Phase::Idle,
+            other => other,
+        };
+    }
+
+    pub fn toggle_play(&mut self) {
+        if self.is_animating() {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    pub fn faster(&mut self) {
+        self.speed = self.speed.faster();
+    }
+
+    pub fn slower(&mut self) {
+        self.speed = self.speed.slower();
+    }
+
+    pub fn set_speed(&mut self, speed: SpeedLevel) {
+        self.speed = speed;
+    }
+
+    /// Moves the Script to `offset`, clamped to the Script. Ignored during the
+    /// Countdown. Moving away from the end of a Finished Reading pauses it, so
+    /// play carries on from there.
+    pub fn seek(&mut self, offset: f32, end_offset: f32) {
+        if matches!(self.phase, Phase::Countdown { .. }) {
+            return;
+        }
+        self.offset = offset.clamp(0.0, end_offset.max(0.0));
+        if self.phase == Phase::Finished && self.offset < end_offset {
+            self.phase = Phase::Paused;
+        }
+    }
+
+    /// Advances time by `dt` seconds.
+    pub fn tick(&mut self, dt: f32, font_size: f32, end_offset: f32) {
+        let dt = dt.max(0.0);
+        let end_offset = end_offset.max(0.0);
+        self.speed_px.set_target(self.speed.px_per_sec(font_size));
+        self.speed_px.advance(dt);
+
+        match self.phase {
+            Phase::Countdown { remaining } => {
+                let left = remaining - dt;
+                if left > 0.0 {
+                    self.phase = Phase::Countdown { remaining: left };
+                } else {
+                    self.phase = Phase::Playing;
+                    self.scroll(-left, end_offset);
+                }
+            }
+            Phase::Playing => self.scroll(dt, end_offset),
+            Phase::Idle | Phase::Paused | Phase::Finished => {}
+        }
+    }
+
+    fn scroll(&mut self, dt: f32, end_offset: f32) {
+        self.offset += self.speed_px.value() * dt;
+        if self.offset >= end_offset {
+            self.offset = end_offset;
+            self.phase = Phase::Finished;
+        }
+    }
+
+    fn start_phase(&mut self) -> Phase {
+        // Start at full speed: easing is for changes during a Reading.
+        self.speed_px.snap(self.speed_px.target());
+        if self.countdown_enabled {
+            Phase::Countdown {
+                remaining: COUNTDOWN_SECONDS,
+            }
+        } else {
+            Phase::Playing
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FONT: f32 = 40.0;
+    const END: f32 = 10_000.0;
+
+    fn playing(countdown: bool) -> Reading {
+        let mut reading = Reading::new(SpeedLevel::DEFAULT, countdown);
+        reading.tick(0.0, FONT, END);
+        reading.play();
+        reading
+    }
+
+    #[test]
+    fn starts_idle_at_the_top() {
+        let reading = Reading::default();
+        assert_eq!(reading.phase(), Phase::Idle);
+        assert_eq!(reading.offset(), 0.0);
+    }
+
+    #[test]
+    fn play_runs_a_countdown_then_scrolls() {
+        let mut reading = playing(true);
+        assert_eq!(reading.countdown_display(), Some(3));
+
+        reading.tick(1.5, FONT, END);
+        assert_eq!(reading.countdown_display(), Some(2));
+        assert_eq!(reading.offset(), 0.0);
+
+        reading.tick(2.0, FONT, END);
+        assert_eq!(reading.phase(), Phase::Playing);
+        // 0.5 s of leftover time scrolled at 16 px/s.
+        assert!(
+            (reading.offset() - 8.0).abs() < 1e-3,
+            "{}",
+            reading.offset()
+        );
+    }
+
+    #[test]
+    fn countdown_can_be_switched_off() {
+        let mut reading = playing(false);
+        assert_eq!(reading.phase(), Phase::Playing);
+        reading.tick(1.0, FONT, END);
+        assert!((reading.offset() - 16.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn resume_skips_the_countdown() {
+        let mut reading = playing(true);
+        reading.tick(4.0, FONT, END);
+        reading.pause();
+        assert_eq!(reading.phase(), Phase::Paused);
+
+        let paused_at = reading.offset();
+        reading.tick(1.0, FONT, END);
+        assert_eq!(reading.offset(), paused_at);
+
+        reading.play();
+        assert_eq!(reading.phase(), Phase::Playing);
+    }
+
+    #[test]
+    fn pausing_during_countdown_cancels_it() {
+        let mut reading = playing(true);
+        reading.pause();
+        assert_eq!(reading.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn toggle_play_flips_between_playing_and_paused() {
+        let mut reading = playing(false);
+        reading.toggle_play();
+        assert_eq!(reading.phase(), Phase::Paused);
+        reading.toggle_play();
+        assert_eq!(reading.phase(), Phase::Playing);
+    }
+
+    #[test]
+    fn stops_when_the_last_line_reaches_the_reading_line() {
+        let mut reading = playing(false);
+        reading.tick(100.0, FONT, 50.0);
+        assert_eq!(reading.phase(), Phase::Finished);
+        assert_eq!(reading.offset(), 50.0);
+        assert!(!reading.is_animating());
+    }
+
+    #[test]
+    fn play_after_finishing_starts_again_from_the_top() {
+        let mut reading = playing(false);
+        reading.tick(100.0, FONT, 50.0);
+        reading.play();
+        assert_eq!(reading.offset(), 0.0);
+        assert_eq!(reading.phase(), Phase::Playing);
+    }
+
+    #[test]
+    fn speed_changes_ease_in() {
+        let mut reading = playing(false);
+        reading.tick(1.0, FONT, END);
+        let before = reading.offset();
+
+        for _ in 0..10 {
+            reading.faster();
+        }
+        reading.tick(0.05, FONT, END);
+        let eased_step = reading.offset() - before;
+        // Full speed at level 15 is 48 px/s, so 0.05 s would be 2.4 px. Easing gives less.
+        assert!(eased_step < 2.4 && eased_step > 0.8, "{eased_step}");
+    }
+
+    #[test]
+    fn faster_and_slower_are_clamped() {
+        let mut reading = Reading::default();
+        for _ in 0..30 {
+            reading.faster();
+        }
+        assert_eq!(reading.speed().get(), SpeedLevel::MAX);
+        for _ in 0..30 {
+            reading.slower();
+        }
+        assert_eq!(reading.speed().get(), SpeedLevel::MIN);
+    }
+
+    #[test]
+    fn seek_clamps_and_is_ignored_during_countdown() {
+        let mut reading = Reading::default();
+        reading.seek(-5.0, 100.0);
+        assert_eq!(reading.offset(), 0.0);
+        reading.seek(500.0, 100.0);
+        assert_eq!(reading.offset(), 100.0);
+
+        let mut counting = playing(true);
+        counting.seek(40.0, 100.0);
+        assert_eq!(counting.offset(), 0.0);
+    }
+
+    #[test]
+    fn seeking_back_from_finished_pauses() {
+        let mut reading = playing(false);
+        reading.tick(100.0, FONT, 50.0);
+        reading.seek(10.0, 50.0);
+        assert_eq!(reading.phase(), Phase::Paused);
+    }
+}

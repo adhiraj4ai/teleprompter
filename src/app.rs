@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::reading::Reading;
 use crate::script::ScriptDocument;
 use crate::ui::{
     editor, editor::EditorAction, exclusion::ScreenShareExclusion, notices::Notices, prompter,
@@ -25,7 +26,7 @@ impl ScriptPicker for NativePicker {
     }
 }
 
-pub fn run() -> eframe::Result {
+pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Teleprompter")
@@ -35,12 +36,24 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         "Teleprompter",
         options,
-        Box::new(|_cc| Ok(Box::new(TeleprompterApp::new(Box::new(NativePicker))))),
+        Box::new(|_cc| {
+            let mut app = TeleprompterApp::new(Box::new(NativePicker));
+            if let Some(path) = initial_script {
+                app.open_path(&path);
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 
+/// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
+const MAX_FRAME_SECONDS: f32 = 0.1;
+
 pub struct TeleprompterApp {
     document: ScriptDocument,
+    reading: Reading,
+    /// From the Prompter window's last layout.
+    end_offset: f32,
     notices: Notices,
     exclusion: ScreenShareExclusion,
     picker: Box<dyn ScriptPicker>,
@@ -50,6 +63,8 @@ impl TeleprompterApp {
     pub fn new(picker: Box<dyn ScriptPicker>) -> Self {
         Self {
             document: ScriptDocument::new_untitled(),
+            reading: Reading::default(),
+            end_offset: 0.0,
             notices: Notices::default(),
             exclusion: ScreenShareExclusion::default(),
             picker,
@@ -60,6 +75,10 @@ impl TeleprompterApp {
         &self.document
     }
 
+    pub fn reading(&self) -> &Reading {
+        &self.reading
+    }
+
     pub fn notices(&self) -> &Notices {
         &self.notices
     }
@@ -67,15 +86,26 @@ impl TeleprompterApp {
     pub fn handle(&mut self, action: EditorAction) {
         match action {
             EditorAction::Open => self.open(),
+            EditorAction::TogglePlay => self.reading.toggle_play(),
+            EditorAction::Faster => self.reading.faster(),
+            EditorAction::Slower => self.reading.slower(),
+            EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
         }
     }
 
     fn open(&mut self) {
-        let Some(path) = self.picker.pick_script() else {
-            return;
-        };
-        match ScriptDocument::load(&path) {
-            Ok(document) => self.document = document,
+        if let Some(path) = self.picker.pick_script() {
+            self.open_path(&path);
+        }
+    }
+
+    /// Opens the Script at `path`. A failure becomes a notice and keeps the current Script.
+    pub fn open_path(&mut self, path: &std::path::Path) {
+        match ScriptDocument::load(path) {
+            Ok(document) => {
+                self.document = document;
+                self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
+            }
             Err(err) => self.notices.error(err.to_string()),
         }
     }
@@ -84,10 +114,20 @@ impl TeleprompterApp {
 impl eframe::App for TeleprompterApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        for action in editor::show(ui, &self.document, &mut self.notices) {
+        let dt = ctx.input(|i| i.stable_dt).min(MAX_FRAME_SECONDS);
+        self.reading.tick(dt, prompter::FONT_SIZE, self.end_offset);
+
+        for action in editor::show(ui, &self.document, &self.reading, &mut self.notices) {
             self.handle(action);
         }
-        prompter::show(&ctx, &self.document);
+        let prompter = prompter::show(&ctx, &self.document, &self.reading);
+        self.end_offset = prompter.end_offset;
+        if prompter.toggle_play {
+            self.handle(EditorAction::TogglePlay);
+        }
+        if self.reading.is_animating() {
+            ctx.request_repaint();
+        }
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
         self.exclusion.ensure(&ctx, prompter::viewport_id());
     }
@@ -126,6 +166,17 @@ mod tests {
 
         assert_eq!(app.document().display_name(), "Untitled");
         assert_eq!(app.notices().items().len(), 1);
+    }
+
+    #[test]
+    fn controls_reach_the_reading() {
+        let mut app = TeleprompterApp::new(Box::new(FixedPicker(None)));
+        app.handle(EditorAction::Faster);
+        app.handle(EditorAction::SetCountdown(false));
+        app.handle(EditorAction::TogglePlay);
+
+        assert_eq!(app.reading().speed().get(), 6);
+        assert_eq!(app.reading().phase(), crate::reading::Phase::Playing);
     }
 
     #[test]

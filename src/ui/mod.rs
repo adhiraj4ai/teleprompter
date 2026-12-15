@@ -2,5 +2,6 @@
 
 pub mod editor;
 pub mod exclusion;
+pub mod layout;
 pub mod notices;
 pub mod prompter;

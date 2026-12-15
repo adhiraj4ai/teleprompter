@@ -5,5 +5,6 @@
 //! over it, `platform` hides OS specifics, and `app` wires everything together.
 
 pub mod app;
+pub mod reading;
 pub mod script;
 pub mod ui;
