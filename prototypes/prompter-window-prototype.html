@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompter window prototype</title>
+<meta name="claude:search" content="A throwaway UI prototype comparing three layouts for a teleprompter window that floats over a simulated desktop during a video call. Flip between a top strip, a floating card and a focus lens, and try transparency, scroll speed, click-through and mirror controls. Looks like a dark desktop with a slide and a call window behind a translucent text overlay.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Hanken+Grotesk:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+/* PROTOTYPE, throwaway. Question: how should the Prompter window look and behave?
+   Three structurally different variants, switchable with the bar at the bottom (or ← →), routed on #variant-a / -b / -c. */
+:root{color-scheme:dark;--bg:#0a2540;--ink:#f4f8ff;--sky:#8fd3ff;--pink:#ff5c8a;--panel:#0f2f50}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+header{padding:14px max(16px,3vw) 10px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+h1{font-weight:300;font-size:clamp(24px,3.4vw,40px);line-height:1.05;margin:0}
+header p{margin:0;color:var(--sky);font-size:15px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;padding:0 max(16px,3vw) 12px;min-height:0}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}aside{max-height:38vh;overflow:auto}}
+.desk{position:relative;border-radius:10px;overflow:hidden;background:linear-gradient(160deg,#1d4f80,#0b2744);min-height:300px}
+/* simulated desktop: a slide being presented and a video call */
+.slide{position:absolute;left:4%;top:8%;width:58%;height:70%;background:#fff;color:#0b0b10;border-radius:6px;padding:4% 5%;box-shadow:0 10px 30px #0006}
+.slide b{display:block;font-size:clamp(16px,2.4vw,30px);line-height:1.1;margin-bottom:10px}
+.slide .bars{display:grid;gap:8px;margin-top:6%}
+.slide .bars i{display:block;height:14px;border-radius:3px;background:#ff5c8a}
+.call{position:absolute;right:3%;top:8%;width:32%;height:70%;background:#111a24;border-radius:6px;display:grid;grid-template:1fr 1fr/1fr 1fr;gap:4px;padding:4px}
+.call span{background:linear-gradient(#2b3d52,#1b2735);border-radius:4px;display:grid;place-items:end start;padding:6px;font-size:13px;color:#cfe3ff}
+.cam{position:absolute;left:50%;top:6px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#000;box-shadow:0 0 0 3px #333;z-index:5}
+.cam+small{position:absolute;left:50%;top:20px;transform:translateX(-50%);font-size:13px;color:#cfe3ff;z-index:5}
+/* prompter base */
+.pw{position:absolute;overflow:hidden;color:#fff;font-family:"Atkinson Hyperlegible",system-ui,sans-serif;z-index:4}
+.pw .txt{position:absolute;left:0;right:0;top:0;padding:0 6%;will-change:transform}
+.pw .txt p{margin:0 0 .8em}
+.pw.through{outline:2px dashed var(--pink);outline-offset:-2px}
+.pw.mirror .txt{transform-origin:center}
+.handle{position:absolute;left:0;right:0;top:0;height:22px;display:flex;justify-content:space-between;align-items:center;padding:0 8px;font:13px "Hanken Grotesk",sans-serif;color:#cfe3ff;background:#0008;z-index:2;cursor:grab}
+.pw.through .handle{display:none}
+/* A: top strip under the camera, background-only translucency, reading line */
+.va{left:15%;right:15%;top:30px;height:34%;border-radius:0 0 10px 10px}
+.va .txt{font-size:clamp(18px,2.4vw,28px);line-height:1.35;padding-top:24px}
+.va .line{position:absolute;left:0;right:0;top:40%;height:1.6em;border-top:2px solid var(--sky);border-bottom:2px solid var(--sky);opacity:.7;pointer-events:none;z-index:1}
+.va .line::before{content:"▶";position:absolute;left:6px;top:50%;transform:translateY(-50%);color:var(--pink);font-size:14px}
+/* B: floating card, whole-window fade (text fades too) */
+.vb{right:6%;bottom:8%;width:36%;height:46%;border-radius:12px;background:#000;box-shadow:0 8px 24px #0008;resize:both}
+.vb .txt{font-size:clamp(15px,1.7vw,20px);line-height:1.45;padding-top:30px}
+.vb .hud{position:absolute;left:0;right:0;bottom:0;display:flex;gap:6px;justify-content:center;padding:6px;background:#000c;opacity:0;transition:opacity .2s;z-index:2}
+.vb:hover .hud{opacity:1}
+.vb .hud button{min-height:30px;padding:0 10px}
+/* C: focus lens, full width, one big current line, neighbours dimmed */
+.vc{left:0;right:0;top:34%;height:30%}
+.vc .txt{font-size:clamp(22px,3.2vw,40px);line-height:1.3;text-align:center;padding-top:0}
+.vc .txt p{opacity:.28;transition:opacity .25s}
+.vc .txt p.now{opacity:1}
+aside{background:var(--panel);border-radius:10px;padding:14px 16px;display:grid;gap:12px;align-content:start}
+aside h2{font-size:18px;margin:0;font-weight:700}
+label{display:grid;gap:4px;font-size:15px}
+input[type=range]{width:100%;accent-color:var(--pink);min-height:32px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:8px;border:0;background:var(--sky);color:#0a2540;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px #ffffff40}
+button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.why{font-size:15px;color:#cfe3ff;margin:0}
+pre{margin:0;font-size:13px;background:#0006;border-radius:6px;padding:8px;white-space:pre-wrap;color:#cfe3ff}
+footer{display:flex;justify-content:center;padding:0 0 12px}
+.switch{display:flex;align-items:center;gap:6px;background:#fff;color:#0b0b10;border-radius:999px;padding:4px;box-shadow:0 6px 20px #0008}
+.switch button{background:#0b0b10;color:#fff;border-radius:999px;min-width:44px;padding:0}
+.switch span{padding:0 12px;font-weight:700;font-size:15px;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.vc .txt p,.vb .hud{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Which Prompter window reads best on a call?</h1>
+  <p>Throwaway prototype. Flip variants below, then pick one or mix parts.</p>
+</header>
+<main>
+  <div class="desk" id="desk">
+    <div class="cam"></div><small>webcam</small>
+    <div class="slide"><b>Q4 roadmap review</b>Sample slide being shared<div class="bars"><i style="width:80%"></i><i style="width:55%"></i><i style="width:68%"></i></div></div>
+    <div class="call"><span>Alex</span><span>Priya</span><span>Sam</span><span>You</span></div>
+    <div id="pw" class="pw"></div>
+  </div>
+  <aside>
+    <h2 id="vname"></h2>
+    <p class="why" id="vwhy"></p>
+    <label for="op">Transparency: <span id="opv"></span></label>
+    <input id="op" type="range" min="0" max="95" value="45">
+    <label for="sp">Scroll speed: <span id="spv"></span> px/s</label>
+    <input id="sp" type="range" min="5" max="120" value="30">
+    <div class="row">
+      <button id="play">Pause</button>
+      <button id="back" class="ghost">Back a paragraph</button>
+    </div>
+    <div class="row">
+      <button id="thru" class="ghost">Click-through: off</button>
+      <button id="mir" class="ghost">Mirror: off</button>
+    </div>
+    <pre id="state"></pre>
+  </aside>
+</main>
+<footer>
+  <div class="switch" role="group" aria-label="Prototype variant">
+    <button id="prev" aria-label="Previous variant">←</button>
+    <span id="vlabel"></span>
+    <button id="next" aria-label="Next variant">→</button>
+  </div>
+</footer>
+<script>
+{
+const script=[
+ "Good morning everyone, and thanks for joining.",
+ "Today I'll walk you through the Q4 roadmap: what shipped, what slipped, and what we're betting on next.",
+ "First, the wins. Onboarding time dropped, and the new import flow is now the most used feature.",
+ "[PAUSE] Let that land for a second.",
+ "Second, what slipped. The Windows build moved to January because of a signing issue.",
+ "Finally, the bets. We'll focus on two things: reliability and the editor.",
+ "I'll take questions at the end, so hold them for now.",
+ "Thanks again. Let's get into the detail."
+];
+const variants=[
+ {key:"a",cls:"va",name:"A · Top strip",why:"A frameless band hangs right under the webcam so your eyes stay near the lens. Only the background goes translucent and the text stays solid. A reading line marks where to read."},
+ {key:"b",cls:"vb",name:"B · Floating card",why:"A small card you drag and resize anywhere. Transparency fades the whole window, text included. Controls appear only on hover."},
+ {key:"c",cls:"vc",name:"C · Focus lens",why:"A full-width band across the middle. The current paragraph is large and bright, and its neighbours fade. Scrolling happens one paragraph at a time, and the band behind stays translucent."}
+];
+const st={v:0,alpha:45,speed:30,playing:true,through:false,mirror:false,offset:0,para:0};
+const pw=document.getElementById("pw");
+const $=id=>document.getElementById(id);
+let txt=null,last=performance.now();
+function render(){
+  const v=variants[st.v];
+  pw.className="pw "+v.cls+(st.through?" through":"")+(st.mirror?" mirror":"");
+  const handle=v.key==="c"?"":`<div class="handle"><span>Prompter</span><span>⋮⋮</span></div>`;
+  const line=v.key==="a"?`<div class="line"></div>`:"";
+  const hud=v.key==="b"?`<div class="hud"><button data-a="play">⏯</button><button data-a="slower">−</button><button data-a="faster">+</button></div>`:"";
+  pw.innerHTML=handle+line+`<div class="txt">${script.map(s=>`<p>${s}</p>`).join("")}</div>`+hud;
+  txt=pw.querySelector(".txt");
+  $("vname").textContent=v.name;$("vwhy").textContent=v.why;
+  $("vlabel").textContent=v.name;
+  if(location.hash!=="#variant-"+v.key)history.replaceState(null,"","#variant-"+v.key);
+  st.offset=0;st.para=0;apply();
+}
+function apply(){
+  const v=variants[st.v],a=st.alpha/100;
+  if(v.key==="b"){pw.style.background="#000";pw.style.opacity=String(1-a*.9)}
+  else{pw.style.opacity="1";pw.style.background=`rgba(0,0,0,${(1-a).toFixed(2)})`}
+  $("opv").textContent=st.alpha+"% see-through";$("spv").textContent=st.speed;
+  $("play").textContent=st.playing?"Pause":"Play";
+  $("thru").textContent="Click-through: "+(st.through?"on":"off");
+  $("mir").textContent="Mirror: "+(st.mirror?"on":"off");
+  pw.classList.toggle("through",st.through);pw.classList.toggle("mirror",st.mirror);
+  $("state").textContent=JSON.stringify({variant:v.key,transparency:st.alpha+"%",fade:v.key==="b"?"whole window":"background only",speed_px_s:st.speed,playing:st.playing,click_through:st.through,mirror:st.mirror,offset_px:Math.round(st.offset),paragraph:st.para+1},null,1);
+}
+function place(){
+  if(!txt)return;
+  const v=variants[st.v],ps=[...txt.children],h=pw.clientHeight;
+  let y;
+  if(v.key==="c"){
+    const p=ps[st.para];y=h/2-(p.offsetTop+p.offsetHeight/2);
+    ps.forEach((e,i)=>e.classList.toggle("now",i===st.para));
+  }else{y=h*.4-st.offset}
+  const sx=st.mirror?-1:1;
+  txt.style.transform=`translateY(${y}px) scaleX(${sx})`;
+  if(v.key!=="c"){
+    let i=0;ps.forEach((e,k)=>{if(e.offsetTop<=st.offset+4)i=k});st.para=i;
+  }
+}
+let acc=0;
+function tick(t){
+  const dt=Math.min(.1,(t-last)/1000);last=t;
+  if(st.playing&&txt){
+    if(variants[st.v].key==="c"){
+      acc+=dt*st.speed;const p=txt.children[st.para];
+      if(acc>p.offsetHeight*1.2){acc=0;st.para=(st.para+1)%txt.children.length}
+    }else{
+      st.offset+=st.speed*dt;
+      if(st.offset>txt.scrollHeight)st.offset=0;
+    }
+  }
+  place();
+  if(Math.round(t/250)!==Math.round((t-dt*1000)/250))apply();
+  requestAnimationFrame(tick);
+}
+function go(d){st.v=(st.v+d+variants.length)%variants.length;render()}
+function fromHash(){const k=location.hash.replace("#variant-","");const i=variants.findIndex(v=>v.key===k);if(i>=0&&i!==st.v){st.v=i;render()}}
+function back(){
+  st.para=Math.max(0,st.para-1);acc=0;
+  if(txt&&variants[st.v].key!=="c")st.offset=txt.children[st.para].offsetTop;
+}
+$("prev").onclick=()=>go(-1);$("next").onclick=()=>go(1);
+$("op").oninput=e=>{st.alpha=+e.target.value;apply()};
+$("sp").oninput=e=>{st.speed=+e.target.value;apply()};
+$("play").onclick=()=>{st.playing=!st.playing;apply()};
+$("back").onclick=back;
+$("thru").onclick=()=>{st.through=!st.through;apply()};
+$("mir").onclick=()=>{st.mirror=!st.mirror;apply()};
+pw.addEventListener("click",e=>{
+  if(st.through)return;
+  const a=e.target.dataset&&e.target.dataset.a;
+  if(a==="play")st.playing=!st.playing;
+  if(a==="slower")st.speed=Math.max(5,st.speed-5);
+  if(a==="faster")st.speed=Math.min(120,st.speed+5);
+  $("sp").value=st.speed;apply();
+});
+document.addEventListener("keydown",e=>{
+  if(e.target.closest("input,textarea,[contenteditable]"))return;
+  if(e.key==="ArrowLeft")go(-1);
+  if(e.key==="ArrowRight")go(1);
+  if(e.key===" "){e.preventDefault();st.playing=!st.playing;apply()}
+});
+window.addEventListener("hashchange",fromHash);
+const k=location.hash.replace("#variant-","");const i0=variants.findIndex(v=>v.key===k);if(i0>=0)st.v=i0;
+render();
+const ro=new ResizeObserver(place);ro.observe(pw);
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

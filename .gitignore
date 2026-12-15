@@ -1,0 +1,24 @@
+# Rust build output
+target/
+**/*.rs.bk
+*.pdb
+
+# Packaged copies of folders already tracked as source
+spike-exclusion.zip
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS junk
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# Local environment and secrets
+.env
+.env.*

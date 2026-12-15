@@ -1,0 +1,12 @@
+[package]
+name = "exclusion-spike"
+version = "0.1.0"
+edition = "2024"
+description = "Throwaway spike: checks screen-share exclusion and scroll smoothness of egui/eframe windows on macOS."
+publish = false
+
+[dependencies]
+eframe = "0.38"
+
+[profile.release]
+debug = false
