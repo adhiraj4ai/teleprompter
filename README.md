@@ -10,6 +10,16 @@ A desktop teleprompter, written in Rust with egui, that stays out of your screen
 
     cargo run --release
 
+## Where settings are kept
+
+Settings live in `settings.toml` and recent Scripts in `state.json`, in the OS config folder:
+
+- macOS: `~/Library/Application Support/Teleprompter/`
+- Windows: `%APPDATA%\Teleprompter\config\`
+- Linux: `~/.config/teleprompter/`
+
+Delete them to reset. A file that can't be read is renamed to `*.bad` and defaults are used.
+
 ## Develop
 
     cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test

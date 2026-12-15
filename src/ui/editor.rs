@@ -33,14 +33,27 @@ pub enum EditorAction {
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
+    /// Go to the Section the presenter was in last time.
+    Resume,
+    ClearRecent,
     CancelChoice,
 }
 
 /// A question waiting for the presenter's answer before the app goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingChoice<Next> {
-    UnsavedChanges { name: String, then: Next },
-    OpenLossy { path: PathBuf },
+    UnsavedChanges {
+        name: String,
+        then: Next,
+    },
+    OpenLossy {
+        path: PathBuf,
+    },
+    /// Offer to go back to Section `section`, titled `title`.
+    Resume {
+        title: String,
+        section: usize,
+    },
 }
 
 /// Read-only state the editor window draws.
@@ -49,6 +62,8 @@ pub struct EditorView<'a, Next> {
     pub reading: &'a Reading,
     pub appearance: &'a Appearance,
     pub pending: Option<&'a PendingChoice<Next>>,
+    /// Recently opened Scripts, newest first.
+    pub recent: &'a [PathBuf],
 }
 
 pub fn show<Next>(
@@ -64,7 +79,7 @@ pub fn show<Next>(
     dropped_files(&ctx, &mut actions);
 
     egui::Panel::top("menu").show(ui, |ui| {
-        menu(ui, &mut actions);
+        menu(ui, view.recent, &mut actions);
         notices.show(ui);
         reading_controls(ui, view.reading, &mut actions);
         appearance_controls(ui, view.appearance, &mut actions);
@@ -91,23 +106,59 @@ fn set_title(ctx: &egui::Context, document: &ScriptDocument) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 }
 
-fn menu(ui: &mut egui::Ui, actions: &mut Vec<EditorAction>) {
+fn menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
-            let items = [
-                ("New", EditorAction::New),
-                ("Open…", EditorAction::Open),
-                ("Save", EditorAction::Save),
-                ("Save As…", EditorAction::SaveAs),
-                ("Quit", EditorAction::Quit),
-            ];
-            for (label, action) in items {
-                if ui.button(label).clicked() {
-                    actions.push(action);
-                }
-            }
+            menu_items(
+                ui,
+                actions,
+                [("New", EditorAction::New), ("Open…", EditorAction::Open)],
+            );
+            ui.add_enabled_ui(!recent.is_empty(), |ui| {
+                ui.menu_button("Open Recent", |ui| recent_menu(ui, recent, actions));
+            });
+            ui.separator();
+            menu_items(
+                ui,
+                actions,
+                [
+                    ("Save", EditorAction::Save),
+                    ("Save As…", EditorAction::SaveAs),
+                ],
+            );
+            ui.separator();
+            menu_items(ui, actions, [("Quit", EditorAction::Quit)]);
         });
     });
+}
+
+fn menu_items<const N: usize>(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<EditorAction>,
+    items: [(&str, EditorAction); N],
+) {
+    for (label, action) in items {
+        if ui.button(label).clicked() {
+            actions.push(action);
+        }
+    }
+}
+
+fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
+    for path in recent {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let button = ui.button(name).on_hover_text(path.display().to_string());
+        if button.clicked() {
+            actions.push(EditorAction::OpenPath(path.clone()));
+        }
+    }
+    ui.separator();
+    if ui.button("Clear Recent").clicked() {
+        actions.push(EditorAction::ClearRecent);
+    }
 }
 
 fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
@@ -269,6 +320,18 @@ fn choice_dialog<Next>(
                         actions.push(EditorAction::DiscardThenContinue);
                     }
                     if ui.button("Cancel").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
+            }
+            PendingChoice::Resume { title, .. } => {
+                ui.heading(format!("Resume from \"{title}\"?"));
+                ui.label("You were in this Section the last time you read this Script.");
+                ui.horizontal(|ui| {
+                    if ui.button("Resume").clicked() {
+                        actions.push(EditorAction::Resume);
+                    }
+                    if ui.button("Start from the top").clicked() {
                         actions.push(EditorAction::CancelChoice);
                     }
                 });

@@ -4,9 +4,9 @@
 
 **Blocked by:** 04, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A store trait with a file implementation, tested against a temp dir (round-trip, missing, corrupt → `.bad`)
-- [ ] The recent list deduplicates, caps at 10, and puts the newest first (tests)
-- [ ] Click-through is never restored as on (test)
-- [ ] Off-screen detection is tested
+- [x] A store trait with a file implementation, tested against a temp dir (round-trip, missing, corrupt → `.bad`)
+- [x] The recent list deduplicates, caps at 10, and puts the newest first (tests)
+- [x] Click-through is never restored as on (test)
+- [x] Off-screen detection is tested

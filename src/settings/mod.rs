@@ -1,7 +1,59 @@
-//! The presenter's settings: plain data with no egui or file-system dependency.
+//! The presenter's settings and remembered state: plain data with no egui or file-system
+//! dependency. Loading and saving live in [`crate::persist`].
 
 mod appearance;
 mod placement;
+mod recent;
+mod state;
 
 pub use appearance::{Appearance, FontSize, Rgb};
 pub use placement::{Placement, Point, Size};
+pub use recent::RecentScripts;
+pub use state::AppState;
+
+use crate::reading::SpeedLevel;
+
+/// Everything kept in the settings file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub appearance: Appearance,
+    pub speed: SpeedLevel,
+    /// Count 3-2-1 before scrolling starts.
+    pub countdown: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::default(),
+            speed: SpeedLevel::default(),
+            countdown: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Settings as they should start a session: click-through is never restored as on,
+    /// so the Prompter can always be reached with the mouse after launch.
+    pub fn for_launch(mut self) -> Self {
+        self.appearance.click_through = false;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn click_through_is_never_restored_as_on() {
+        let mut saved = Settings::default();
+        saved.appearance.click_through = true;
+        saved.appearance.mirror = true;
+
+        let launched = saved.for_launch();
+
+        assert!(!launched.appearance.click_through);
+        assert!(launched.appearance.mirror, "other settings are kept");
+    }
+}

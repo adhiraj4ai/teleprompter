@@ -7,12 +7,16 @@ license-file = "LICENSE"
 publish = false
 
 [dependencies]
+directories = "6"
 eframe = "0.38"
 egui_extras = { version = "0.38", features = ["file", "image"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 rfd = "0.15"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2"
+toml = "0.9"
 
 [dev-dependencies]
 tempfile = "3"

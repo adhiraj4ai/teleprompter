@@ -1,7 +1,10 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::*;
-use crate::reading::Phase;
+use crate::persist::StoreError;
+use crate::reading::{Phase, SpeedLevel};
+use crate::settings::Rgb;
 
 /// Dialogs that answer from a script of canned replies.
 #[derive(Default)]
@@ -36,8 +39,57 @@ impl FileDialogs for FakeDialogs {
     }
 }
 
+/// What a [`MemoryStore`] holds, shared with the test so it can look inside.
+#[derive(Default)]
+struct Saved {
+    settings: Option<Settings>,
+    state: Option<AppState>,
+    load_notice: Option<String>,
+    fail_saves: bool,
+    saves: usize,
+}
+
+#[derive(Default, Clone)]
+struct MemoryStore(Rc<RefCell<Saved>>);
+
+impl Store for MemoryStore {
+    fn load_settings(&self) -> Loaded<Settings> {
+        let saved = self.0.borrow();
+        Loaded {
+            value: saved.settings.clone().unwrap_or_default(),
+            notice: saved.load_notice.clone(),
+        }
+    }
+
+    fn save_settings(&self, settings: &Settings) -> Result<(), StoreError> {
+        let mut saved = self.0.borrow_mut();
+        saved.saves += 1;
+        if saved.fail_saves {
+            return Err(StoreError::Encode {
+                path: PathBuf::from("settings.toml"),
+                message: "disk full".into(),
+            });
+        }
+        saved.settings = Some(settings.clone());
+        Ok(())
+    }
+
+    fn load_state(&self) -> Loaded<AppState> {
+        Loaded::ok(self.0.borrow().state.clone().unwrap_or_default())
+    }
+
+    fn save_state(&self, state: &AppState) -> Result<(), StoreError> {
+        self.0.borrow_mut().state = Some(state.clone());
+        Ok(())
+    }
+}
+
 fn app(dialogs: FakeDialogs) -> TeleprompterApp {
-    TeleprompterApp::new(Box::new(dialogs))
+    app_with(dialogs, MemoryStore::default())
+}
+
+fn app_with(dialogs: FakeDialogs, store: MemoryStore) -> TeleprompterApp {
+    TeleprompterApp::new(Box::new(dialogs), Box::new(store))
 }
 
 fn file(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
@@ -272,4 +324,253 @@ fn a_file_dropped_on_the_prompter_opens() {
     let mut app = app(FakeDialogs::default());
     app.handle_prompter(PrompterEvent::Dropped(path));
     assert_eq!(app.document().display_name(), "dropped.md");
+}
+
+// ----- Remembering settings, recent Scripts and positions -----
+
+const SECTIONED: &str = "Welcome, everyone.\n\n## Demo\n\nShow it.\n\n## Q&A\n\nAsk away.\n";
+
+/// The layout a Prompter would report for [`SECTIONED`]: three paragraphs, two Sections.
+fn sectioned_layout() -> (f32, Anchors) {
+    (
+        600.0,
+        Anchors::new(vec![0.0, 100.0, 200.0, 300.0, 400.0], vec![100.0, 300.0]),
+    )
+}
+
+fn notice_texts(app: &TeleprompterApp) -> Vec<String> {
+    app.notices()
+        .items()
+        .iter()
+        .map(|n| n.text.clone())
+        .collect()
+}
+
+#[test]
+fn saved_settings_are_used_at_launch_but_click_through_starts_off() {
+    let store = MemoryStore::default();
+    let mut saved = Settings::default();
+    saved.appearance.text_color = Rgb(255, 230, 0);
+    saved.appearance.click_through = true;
+    saved.speed = SpeedLevel::new(12);
+    saved.countdown = false;
+    store.0.borrow_mut().settings = Some(saved);
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(app.appearance().text_color, Rgb(255, 230, 0));
+    assert!(!app.appearance().click_through);
+    assert_eq!(app.reading().speed().get(), 12);
+    assert!(!app.reading().countdown_enabled());
+}
+
+#[test]
+fn a_load_problem_is_shown_as_a_notice() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().load_notice = Some("settings were corrupt".into());
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(notice_texts(&app), ["settings were corrupt"]);
+}
+
+#[test]
+fn only_changed_settings_are_written() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+
+    app.persist();
+    assert_eq!(store.0.borrow().saves, 0, "nothing changed yet");
+
+    app.handle(EditorAction::Faster);
+    app.persist();
+    app.persist();
+
+    let saved = store.0.borrow();
+    assert_eq!(saved.saves, 1);
+    assert_eq!(
+        saved.settings.as_ref().map(|s| s.speed),
+        Some(SpeedLevel::DEFAULT.faster())
+    );
+}
+
+#[test]
+fn a_failed_save_becomes_a_notice() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().fail_saves = true;
+    let mut app = app_with(FakeDialogs::default(), store);
+
+    app.handle(EditorAction::FontLarger);
+    app.persist();
+
+    assert_eq!(app.notices().items().len(), 1);
+    assert!(notice_texts(&app)[0].contains("disk full"));
+}
+
+#[test]
+fn opening_adds_the_script_to_the_recent_list_and_saves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = file(&dir, "a.md", "A");
+    let b = file(&dir, "b.txt", "B");
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+
+    app.open_path(&a);
+    app.open_path(&b);
+    app.persist();
+
+    let expected = [b.canonicalize().unwrap(), a.canonicalize().unwrap()];
+    assert_eq!(app.state().recent.paths(), expected);
+    let saved = store.0.borrow();
+    assert_eq!(saved.state.as_ref().unwrap().recent.paths(), expected);
+}
+
+#[test]
+fn saving_as_a_new_file_adds_it_to_the_recent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("new.md");
+    let mut app = app(FakeDialogs::saving(Some(target.clone())));
+    app.edit("Hello");
+
+    app.handle(EditorAction::Save);
+
+    assert_eq!(app.state().recent.paths(), [target]);
+}
+
+#[test]
+fn a_recent_script_that_is_gone_is_dropped_with_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "gone.md", "Bye");
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let remembered = app.state().recent.paths()[0].clone();
+    std::fs::remove_file(&path).unwrap();
+    app.handle(EditorAction::New);
+
+    app.handle(EditorAction::OpenPath(remembered));
+
+    assert!(app.state().recent.paths().is_empty());
+    assert!(notice_texts(&app)[0].contains("removed from Open Recent"));
+}
+
+#[test]
+fn clear_recent_empties_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "a.md", "A");
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+
+    app.handle(EditorAction::ClearRecent);
+
+    assert!(app.state().recent.paths().is_empty());
+}
+
+#[test]
+fn the_section_being_read_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors.clone());
+
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.apply_layout(end, anchors);
+
+    let path = path.canonicalize().unwrap();
+    assert_eq!(app.state().section(&path), Some(1));
+}
+
+/// Opens [`SECTIONED`] in a fresh app that remembers the presenter was in Section `section`.
+fn reopen_at_section(section: usize) -> (tempfile::TempDir, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED).canonicalize().unwrap();
+    let mut state = AppState::default();
+    state.opened(&path);
+    state.set_section(&path, Some(section));
+    let store = MemoryStore::default();
+    store.0.borrow_mut().state = Some(state);
+    let mut app = app_with(FakeDialogs::default(), store);
+    app.open_path(&path);
+    (dir, app)
+}
+
+#[test]
+fn reopening_offers_to_resume_from_the_last_section() {
+    let (_dir, app) = reopen_at_section(1);
+
+    assert_eq!(
+        app.pending(),
+        Some(&PendingChoice::Resume {
+            title: "Q&A".into(),
+            section: 1
+        })
+    );
+}
+
+#[test]
+fn resuming_moves_to_that_section_once_the_layout_is_known() {
+    let (_dir, mut app) = reopen_at_section(1);
+
+    app.handle(EditorAction::Resume);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+
+    assert!(app.pending().is_none());
+    assert_eq!(app.reading().offset(), 300.0);
+}
+
+#[test]
+fn starting_from_the_top_keeps_the_offset_and_the_position_is_not_overwritten_while_asking() {
+    let (_dir, mut app) = reopen_at_section(1);
+    let path = app.document().path().unwrap().to_owned();
+    let (end, anchors) = sectioned_layout();
+
+    app.apply_layout(end, anchors.clone());
+    assert_eq!(app.state().section(&path), Some(1), "still asking");
+
+    app.handle(EditorAction::CancelChoice);
+    app.apply_layout(end, anchors);
+    assert_eq!(app.reading().offset(), 0.0);
+    assert_eq!(app.state().section(&path), None);
+}
+
+#[test]
+fn no_resume_is_offered_for_a_section_that_no_longer_exists() {
+    let (_dir, app) = reopen_at_section(5);
+
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn no_resume_is_offered_when_the_section_is_the_top_of_the_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", "# Hello\n\nText.\n")
+        .canonicalize()
+        .unwrap();
+    let mut state = AppState::default();
+    state.opened(&path);
+    state.set_section(&path, Some(0));
+    let store = MemoryStore::default();
+    store.0.borrow_mut().state = Some(state);
+    let mut app = app_with(FakeDialogs::default(), store);
+
+    app.open_path(&path);
+
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn an_off_screen_spot_resets_to_top_centre_with_a_notice() {
+    let mut app = app(FakeDialogs::default());
+    app.handle_prompter(PrompterEvent::Moved(crate::settings::Point {
+        x: 9e3,
+        y: 0.0,
+    }));
+
+    app.handle_prompter(PrompterEvent::PlacementReset);
+
+    assert_eq!(app.appearance().placement, Placement::TopCenter);
+    assert_eq!(app.notices().items().len(), 1);
 }

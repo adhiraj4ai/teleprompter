@@ -28,6 +28,9 @@ pub enum Placement {
 /// Gap kept between a preset window and the screen edge.
 const EDGE_MARGIN: f32 = 24.0;
 
+/// How much of the window, in each direction, must overlap the monitor to count as on screen.
+const MIN_VISIBLE: f32 = 48.0;
+
 impl Placement {
     pub const PRESETS: [Placement; 5] = [
         Placement::TopCenter,
@@ -80,6 +83,23 @@ impl Placement {
             y: raw.y.clamp(0.0, (monitor.height - window.height).max(0.0)),
         }
     }
+
+    /// This placement, or top-centre when a saved custom spot would leave the window
+    /// (almost) entirely off the monitor, for example after a display was unplugged.
+    pub fn on_screen_or_default(self, monitor: Size, window: Size) -> Placement {
+        match self {
+            Placement::Custom(point) if !overlaps(point, window, monitor) => Placement::TopCenter,
+            other => other,
+        }
+    }
+}
+
+fn overlaps(at: Point, window: Size, monitor: Size) -> bool {
+    let visible_x = (at.x + window.width).min(monitor.width) - at.x.max(0.0);
+    let visible_y = (at.y + window.height).min(monitor.height) - at.y.max(0.0);
+    let needed_x = MIN_VISIBLE.min(window.width);
+    let needed_y = MIN_VISIBLE.min(window.height);
+    visible_x >= needed_x && visible_y >= needed_y
 }
 
 #[cfg(test)]
@@ -132,5 +152,42 @@ mod tests {
         };
         let p = Placement::Center.position(MONITOR, huge);
         assert_eq!((p.x, p.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_custom_spot_mostly_on_screen_is_kept() {
+        let spot = Placement::Custom(Point {
+            x: 1400.0,
+            y: 100.0,
+        });
+        // Only 40 px would show horizontally: not enough.
+        assert_eq!(
+            spot.on_screen_or_default(MONITOR, WINDOW),
+            Placement::TopCenter
+        );
+        let spot = Placement::Custom(Point {
+            x: 1300.0,
+            y: -200.0,
+        });
+        assert_eq!(spot.on_screen_or_default(MONITOR, WINDOW), spot);
+    }
+
+    #[test]
+    fn a_custom_spot_off_every_edge_resets_to_top_centre() {
+        for (x, y) in [(-900.0, 0.0), (3000.0, 0.0), (0.0, -400.0), (0.0, 2000.0)] {
+            let spot = Placement::Custom(Point { x, y });
+            assert_eq!(
+                spot.on_screen_or_default(MONITOR, WINDOW),
+                Placement::TopCenter,
+                "({x}, {y})"
+            );
+        }
+    }
+
+    #[test]
+    fn presets_are_always_on_screen() {
+        for preset in Placement::PRESETS {
+            assert_eq!(preset.on_screen_or_default(MONITOR, WINDOW), preset);
+        }
     }
 }

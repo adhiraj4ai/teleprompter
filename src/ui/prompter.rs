@@ -33,6 +33,8 @@ pub enum PrompterEvent {
     Dropped(PathBuf),
     /// The window was dragged to a new spot.
     Moved(Point),
+    /// The saved spot was off screen, so the window went back to top-centre.
+    PlacementReset,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -77,7 +79,9 @@ impl PrompterWindow {
 
         ctx.show_viewport_immediate(viewport_id(), builder, |ui, _class| {
             let mut output = PrompterOutput::default();
-            self.sync_window(ui.ctx(), view.appearance);
+            output
+                .events
+                .extend(self.sync_window(ui.ctx(), view.appearance));
             egui::CentralPanel::default()
                 .frame(egui::Frame::new())
                 .show(ui, |ui| self.contents(ui, &view, &mut output));
@@ -143,8 +147,13 @@ impl PrompterWindow {
         resize_grip(ui, rect);
     }
 
-    /// Applies always-on-top, click-through and preset placement when they change.
-    fn sync_window(&mut self, ctx: &egui::Context, appearance: &Appearance) {
+    /// Applies always-on-top, click-through and placement when they change.
+    /// Reports when a saved spot had to be replaced because it was off screen.
+    fn sync_window(
+        &mut self,
+        ctx: &egui::Context,
+        appearance: &Appearance,
+    ) -> Option<PrompterEvent> {
         if self.always_on_top != Some(appearance.always_on_top) {
             let level = if appearance.always_on_top {
                 egui::WindowLevel::AlwaysOnTop
@@ -171,11 +180,16 @@ impl PrompterWindow {
                     width: outer.width(),
                     height: outer.height(),
                 };
-                let at = appearance.placement.position(monitor, window);
+                let placement = appearance.placement.on_screen_or_default(monitor, window);
+                let at = placement.position(monitor, window);
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(at.x, at.y)));
-                self.placement = Some(appearance.placement);
+                self.placement = Some(placement);
+                if placement != appearance.placement {
+                    return Some(PrompterEvent::PlacementReset);
+                }
             }
         }
+        None
     }
 
     /// Draws the drag strip. Returns the window's new spot when a drag ends.

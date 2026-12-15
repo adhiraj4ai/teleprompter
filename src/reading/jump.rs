@@ -42,6 +42,18 @@ impl Anchors {
             Jump::NextSection => next(&self.sections, offset),
         }
     }
+
+    /// Which Section (counted from 0) the Reading line is in, or `None` before the first one.
+    pub fn section_at(&self, offset: f32) -> Option<usize> {
+        self.sections
+            .iter()
+            .rposition(|&start| start <= offset + AT_ANCHOR)
+    }
+
+    /// Where Section `index` (counted from 0) starts.
+    pub fn section_offset(&self, index: usize) -> Option<f32> {
+        self.sections.get(index).copied()
+    }
 }
 
 fn previous(anchors: &[f32], offset: f32) -> Option<f32> {
@@ -115,5 +127,15 @@ mod tests {
     #[test]
     fn being_a_hair_off_an_anchor_counts_as_on_it() {
         assert_eq!(anchors().target(Jump::NextParagraph, 99.5), Some(250.0));
+    }
+
+    #[test]
+    fn section_at_counts_the_sections_started_so_far() {
+        let anchors = Anchors::new(vec![], vec![50.0, 250.0]);
+        assert_eq!(anchors.section_at(0.0), None);
+        assert_eq!(anchors.section_at(49.5), Some(0));
+        assert_eq!(anchors.section_at(300.0), Some(1));
+        assert_eq!(anchors.section_offset(1), Some(250.0));
+        assert_eq!(anchors.section_offset(2), None);
     }
 }

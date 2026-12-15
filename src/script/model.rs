@@ -90,6 +90,15 @@ impl Block {
     }
 }
 
+/// The heading text of Section `index` (counted from 0), if there is one.
+pub fn section_title(blocks: &[Block], index: usize) -> Option<String> {
+    let block = blocks.iter().filter(|b| b.is_section_start()).nth(index)?;
+    match block {
+        Block::Heading { spans, .. } => Some(spans.iter().map(|s| s.text.as_str()).collect()),
+        _ => None,
+    }
+}
+
 /// Indices of the top-level blocks that start a Section.
 pub fn section_starts(blocks: &[Block]) -> Vec<usize> {
     blocks
@@ -98,4 +107,29 @@ pub fn section_starts(blocks: &[Block]) -> Vec<usize> {
         .filter(|(_, block)| block.is_section_start())
         .map(|(index, _)| index)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heading(text: &str) -> Block {
+        Block::Heading {
+            level: 2,
+            spans: vec![Span::new(text, SpanStyle::default())],
+        }
+    }
+
+    #[test]
+    fn section_title_reads_the_nth_heading() {
+        let blocks = vec![
+            Block::Paragraph(vec![Span::new("Intro", SpanStyle::default())]),
+            heading("Demo"),
+            Block::Rule,
+            heading("Q&A"),
+        ];
+        assert_eq!(section_title(&blocks, 0).as_deref(), Some("Demo"));
+        assert_eq!(section_title(&blocks, 1).as_deref(), Some("Q&A"));
+        assert_eq!(section_title(&blocks, 2), None);
+    }
 }

@@ -1,0 +1,262 @@
+//! The on-disk shapes of the settings and state files, kept apart from the domain types
+//! so those stay free of serde. Every field has a default, so older or hand-edited files
+//! with missing keys still load.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::reading::SpeedLevel;
+use crate::settings::{
+    AppState, Appearance, FontSize, Placement, Point, RecentScripts, Rgb, Settings,
+};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsFile {
+    prompter: PrompterSection,
+    reading: ReadingSection,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct PrompterSection {
+    font_size: f32,
+    text_color: HexColor,
+    background_color: HexColor,
+    transparency: f32,
+    always_on_top: bool,
+    mirror: bool,
+    placement: PlacementDto,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct ReadingSection {
+    speed: u8,
+    countdown: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum PlacementDto {
+    TopCenter,
+    TopLeft,
+    TopRight,
+    Center,
+    BottomCenter,
+    Custom { x: f32, y: f32 },
+}
+
+/// A colour written as `#rrggbb`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+struct HexColor(Rgb);
+
+impl TryFrom<String> for HexColor {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let invalid = || format!("\"{text}\" is not a #rrggbb colour");
+        let hex = text.strip_prefix('#').ok_or_else(invalid)?;
+        if hex.len() != 6 || !hex.is_ascii() {
+            return Err(invalid());
+        }
+        let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).map_err(|_| invalid());
+        Ok(Self(Rgb(channel(0)?, channel(2)?, channel(4)?)))
+    }
+}
+
+impl From<HexColor> for String {
+    fn from(HexColor(Rgb(r, g, b)): HexColor) -> Self {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+impl From<Placement> for PlacementDto {
+    fn from(placement: Placement) -> Self {
+        match placement {
+            Placement::TopCenter => Self::TopCenter,
+            Placement::TopLeft => Self::TopLeft,
+            Placement::TopRight => Self::TopRight,
+            Placement::Center => Self::Center,
+            Placement::BottomCenter => Self::BottomCenter,
+            Placement::Custom(Point { x, y }) => Self::Custom { x, y },
+        }
+    }
+}
+
+impl From<PlacementDto> for Placement {
+    fn from(placement: PlacementDto) -> Self {
+        match placement {
+            PlacementDto::TopCenter => Self::TopCenter,
+            PlacementDto::TopLeft => Self::TopLeft,
+            PlacementDto::TopRight => Self::TopRight,
+            PlacementDto::Center => Self::Center,
+            PlacementDto::BottomCenter => Self::BottomCenter,
+            PlacementDto::Custom { x, y } if x.is_finite() && y.is_finite() => {
+                Self::Custom(Point { x, y })
+            }
+            PlacementDto::Custom { .. } => Self::TopCenter,
+        }
+    }
+}
+
+impl From<&Settings> for SettingsFile {
+    fn from(settings: &Settings) -> Self {
+        let a = &settings.appearance;
+        Self {
+            prompter: PrompterSection {
+                font_size: a.font_size.points(),
+                text_color: HexColor(a.text_color),
+                background_color: HexColor(a.background_color),
+                transparency: a.transparency,
+                always_on_top: a.always_on_top,
+                mirror: a.mirror,
+                placement: a.placement.into(),
+            },
+            reading: ReadingSection {
+                speed: settings.speed.get(),
+                countdown: settings.countdown,
+            },
+        }
+    }
+}
+
+impl From<SettingsFile> for Settings {
+    fn from(file: SettingsFile) -> Self {
+        let p = file.prompter;
+        let mut appearance = Appearance {
+            font_size: FontSize::new(p.font_size),
+            text_color: p.text_color.0,
+            background_color: p.background_color.0,
+            always_on_top: p.always_on_top,
+            mirror: p.mirror,
+            placement: p.placement.into(),
+            // Click-through is deliberately not stored.
+            ..Appearance::default()
+        };
+        appearance.set_transparency(p.transparency);
+        Self {
+            appearance,
+            speed: SpeedLevel::new(file.reading.speed),
+            countdown: file.reading.countdown,
+        }
+    }
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        Self::from(&Settings::default())
+    }
+}
+
+impl Default for PrompterSection {
+    fn default() -> Self {
+        SettingsFile::default().prompter
+    }
+}
+
+impl Default for ReadingSection {
+    fn default() -> Self {
+        SettingsFile::default().reading
+    }
+}
+
+impl Default for PlacementDto {
+    fn default() -> Self {
+        Placement::TopCenter.into()
+    }
+}
+
+impl Default for HexColor {
+    fn default() -> Self {
+        Self(Rgb::WHITE)
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StateFile {
+    /// Newest first.
+    recent: Vec<PathBuf>,
+    positions: Vec<PositionEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PositionEntry {
+    script: PathBuf,
+    section: usize,
+}
+
+impl From<&AppState> for StateFile {
+    fn from(state: &AppState) -> Self {
+        Self {
+            recent: state.recent.paths().to_vec(),
+            positions: state
+                .positions()
+                .iter()
+                .map(|(script, &section)| PositionEntry {
+                    script: script.clone(),
+                    section,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<StateFile> for AppState {
+    fn from(file: StateFile) -> Self {
+        let positions = file
+            .positions
+            .into_iter()
+            .map(|entry| (entry.script, entry.section))
+            .collect();
+        AppState::new(RecentScripts::from_paths(file.recent), positions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours_round_trip_as_hex() {
+        let colour = HexColor::try_from("#0a80FF".to_owned()).unwrap();
+        assert_eq!(colour.0, Rgb(10, 128, 255));
+        assert_eq!(String::from(colour), "#0a80ff");
+    }
+
+    #[test]
+    fn malformed_colours_are_rejected() {
+        for text in ["0a80ff", "#0a80f", "#0a80fg", "#ééé"] {
+            assert!(HexColor::try_from(text.to_owned()).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn out_of_range_numbers_are_clamped_on_load() {
+        let file: SettingsFile = toml::from_str(
+            "[prompter]\nfont_size = 900\ntransparency = 7\n[reading]\nspeed = 99\n",
+        )
+        .unwrap();
+        let settings = Settings::from(file);
+        assert_eq!(settings.appearance.font_size.points(), FontSize::MAX);
+        assert_eq!(settings.appearance.transparency, 1.0);
+        assert_eq!(settings.speed.get(), SpeedLevel::MAX);
+    }
+
+    #[test]
+    fn missing_keys_take_their_defaults() {
+        let file: SettingsFile = toml::from_str("[prompter]\nmirror = true\n").unwrap();
+        let settings = Settings::from(file);
+        let expected = Settings {
+            appearance: Appearance {
+                mirror: true,
+                ..Appearance::default()
+            },
+            ..Settings::default()
+        };
+        assert_eq!(settings, expected);
+    }
+}
