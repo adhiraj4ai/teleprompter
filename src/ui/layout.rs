@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Galley, text::LayoutJob};
 
+use crate::reading::Anchors;
 use crate::script::{Block, Cell, ImageSource, ListMarker, Span};
 
 use super::fonts;
@@ -79,6 +80,18 @@ impl ScriptLayout {
             end_offset,
             block_tops,
         }
+    }
+
+    /// Jump targets: every laid-out item is a paragraph stop, every heading a Section stop.
+    pub fn anchors(&self, blocks: &[Block]) -> Anchors {
+        let paragraphs = self.items.iter().map(|item| item.top).collect();
+        let sections = blocks
+            .iter()
+            .zip(&self.block_tops)
+            .filter(|(block, _)| block.is_section_start())
+            .map(|(_, top)| *top)
+            .collect();
+        Anchors::new(paragraphs, sections)
     }
 }
 

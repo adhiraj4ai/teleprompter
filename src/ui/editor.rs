@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::reading::{Phase, Reading};
+use crate::reading::{Jump, Phase, Reading};
 use crate::script::ScriptDocument;
 
 use super::notices::Notices;
@@ -24,6 +24,7 @@ pub enum EditorAction {
     Faster,
     Slower,
     SetCountdown(bool),
+    Jump(Jump),
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
@@ -164,6 +165,19 @@ fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<Edit
         ui.label(format!("Speed {}", reading.speed().get()));
         if ui.button("Faster").clicked() {
             actions.push(EditorAction::Faster);
+        }
+        ui.separator();
+        let jumps = [
+            ("⏮", "Back to the top", Jump::Top),
+            ("«", "Previous Section", Jump::PreviousSection),
+            ("‹", "Back a paragraph", Jump::PreviousParagraph),
+            ("›", "Forward a paragraph", Jump::NextParagraph),
+            ("»", "Next Section", Jump::NextSection),
+        ];
+        for (label, tip, jump) in jumps {
+            if ui.button(label).on_hover_text(tip).clicked() {
+                actions.push(EditorAction::Jump(jump));
+            }
         }
         ui.separator();
         let mut countdown = reading.countdown_enabled();

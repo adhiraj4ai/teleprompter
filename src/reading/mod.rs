@@ -4,9 +4,11 @@
 //! (`tick`), and draws whatever it reports.
 
 mod easing;
+mod jump;
 mod speed;
 mod state;
 
 pub use easing::Eased;
+pub use jump::{Anchors, Jump};
 pub use speed::SpeedLevel;
 pub use state::{COUNTDOWN_SECONDS, Phase, Reading};

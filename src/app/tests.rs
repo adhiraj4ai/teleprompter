@@ -221,3 +221,15 @@ fn opening_a_new_script_restarts_the_reading_but_keeps_speed() {
     assert_eq!(app.reading().offset(), 0.0);
     assert_eq!(app.reading().speed().get(), 6);
 }
+
+#[test]
+fn jump_actions_use_the_last_layout() {
+    let mut app = app(FakeDialogs::default());
+    app.anchors = Anchors::new(vec![0.0, 60.0, 120.0], vec![0.0, 120.0]);
+    app.end_offset = 150.0;
+
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    assert_eq!(app.reading().offset(), 120.0);
+    app.handle(EditorAction::Jump(crate::reading::Jump::PreviousParagraph));
+    assert_eq!(app.reading().offset(), 60.0);
+}

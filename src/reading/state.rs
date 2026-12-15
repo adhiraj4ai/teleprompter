@@ -1,4 +1,4 @@
-use super::{Eased, SpeedLevel};
+use super::{Anchors, Eased, Jump, SpeedLevel};
 
 pub const COUNTDOWN_SECONDS: f32 = 3.0;
 const SPEED_EASE_SECONDS: f32 = 0.25;
@@ -129,6 +129,14 @@ impl Reading {
         self.offset = offset.clamp(0.0, end_offset.max(0.0));
         if self.phase == Phase::Finished && self.offset < end_offset {
             self.phase = Phase::Paused;
+        }
+    }
+
+    /// Jumps by paragraph or Section. Ignored during the Countdown or when there is
+    /// nowhere to go.
+    pub fn jump(&mut self, jump: Jump, anchors: &Anchors, end_offset: f32) {
+        if let Some(target) = anchors.target(jump, self.offset) {
+            self.seek(target, end_offset);
         }
     }
 
@@ -329,6 +337,32 @@ mod tests {
         assert_eq!(reading.offset(), 50.0);
         reading.clamp_to(200.0);
         assert_eq!(reading.offset(), 50.0);
+    }
+
+    #[test]
+    fn jumps_move_the_position_and_respect_the_countdown() {
+        let anchors = Anchors::new(vec![0.0, 40.0, 90.0], vec![0.0, 90.0]);
+        let mut reading = Reading::default();
+        reading.jump(Jump::NextParagraph, &anchors, 100.0);
+        assert_eq!(reading.offset(), 40.0);
+        reading.jump(Jump::NextSection, &anchors, 100.0);
+        assert_eq!(reading.offset(), 90.0);
+        reading.jump(Jump::Top, &anchors, 100.0);
+        assert_eq!(reading.offset(), 0.0);
+
+        let mut counting = playing(true);
+        counting.jump(Jump::NextParagraph, &anchors, 100.0);
+        assert_eq!(counting.offset(), 0.0);
+    }
+
+    #[test]
+    fn jumping_back_from_finished_pauses_so_play_continues() {
+        let anchors = Anchors::new(vec![0.0, 40.0], vec![]);
+        let mut reading = playing(false);
+        reading.tick(100.0, FONT, 50.0);
+        reading.jump(Jump::PreviousParagraph, &anchors, 50.0);
+        assert_eq!(reading.phase(), Phase::Paused);
+        assert_eq!(reading.offset(), 40.0);
     }
 
     #[test]

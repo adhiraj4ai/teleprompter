@@ -8,7 +8,7 @@ use eframe::egui;
 
 pub use dialogs::{FileDialogs, NativeDialogs};
 
-use crate::reading::Reading;
+use crate::reading::{Anchors, Reading};
 use crate::script::{ScriptDocument, ScriptError};
 use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices, prompter};
@@ -55,6 +55,7 @@ pub struct TeleprompterApp {
     reading: Reading,
     /// From the Prompter window's last layout.
     end_offset: f32,
+    anchors: Anchors,
     notices: Notices,
     pending: Option<PendingChoice<Next>>,
     quit_confirmed: bool,
@@ -69,6 +70,7 @@ impl TeleprompterApp {
             edit_buffer: String::new(),
             reading: Reading::default(),
             end_offset: 0.0,
+            anchors: Anchors::default(),
             notices: Notices::default(),
             pending: None,
             quit_confirmed: false,
@@ -114,6 +116,7 @@ impl TeleprompterApp {
             EditorAction::Faster => self.reading.faster(),
             EditorAction::Slower => self.reading.slower(),
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
+            EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
             EditorAction::SaveThenContinue => self.resolve_unsaved(true),
             EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
             EditorAction::OpenLossy => self.open_lossy(),
@@ -192,6 +195,7 @@ impl TeleprompterApp {
         self.document = document;
         self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
         self.end_offset = 0.0;
+        self.anchors = Anchors::default();
     }
 
     /// Saves to the Script's own file, or asks where if it has none. True when saved.
@@ -256,6 +260,7 @@ impl eframe::App for TeleprompterApp {
 
         let prompter = prompter::show(&ctx, &self.document, &self.reading);
         self.end_offset = prompter.end_offset;
+        self.anchors = prompter.anchors;
         self.reading.clamp_to(self.end_offset);
         if prompter.toggle_play {
             self.handle(EditorAction::TogglePlay);

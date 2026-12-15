@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use crate::reading::{Phase, Reading};
+use crate::reading::{Anchors, Phase, Reading};
 use crate::script::ScriptDocument;
 
 use super::layout::{Content, Placed, ScriptLayout, TextStyle};
@@ -22,6 +22,8 @@ pub struct PrompterOutput {
     pub dropped_file: Option<std::path::PathBuf>,
     /// Scroll offset that puts the last line on the Reading line, from this frame's layout.
     pub end_offset: f32,
+    /// Paragraph and Section jump targets from this frame's layout.
+    pub anchors: Anchors,
 }
 
 pub fn viewport_id() -> egui::ViewportId {
@@ -55,6 +57,7 @@ pub fn show(ctx: &egui::Context, document: &ScriptDocument, reading: &Reading) -
                     rect.width() - 2.0 * MARGIN,
                 );
                 output.end_offset = layout.end_offset;
+                output.anchors = layout.anchors(document.blocks());
 
                 let line_y = rect.top() + rect.height() * READING_LINE_FRACTION;
                 paint_script(&painter, &layout, rect, line_y - reading.offset());

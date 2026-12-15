@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Jump targets are computed from block offsets in a pure function (tests at the edges: first, last, mid-paragraph)
 - [ ] Jumps work in Playing, Paused and Finished. They are ignored during Countdown
