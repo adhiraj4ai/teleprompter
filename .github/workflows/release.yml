@@ -1,0 +1,114 @@
+name: Release
+
+# Pushing a version tag (v0.1.0, v1.2.3, …) builds the shareable macOS and Windows
+# zips and attaches them to a GitHub release for that tag.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PACKAGER_VERSION: 0.11.8
+
+jobs:
+  macos:
+    name: macOS universal .app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build both architectures
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Merge into one universal binary
+        run: |
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/teleprompter \
+            target/aarch64-apple-darwin/release/teleprompter \
+            target/x86_64-apple-darwin/release/teleprompter
+          lipo -info target/universal-apple-darwin/release/teleprompter
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
+
+      - name: Bundle the .app
+        run: |
+          cargo packager --formats app \
+            --binaries-dir target/universal-apple-darwin/release \
+            --out-dir target/packager
+          test -d target/packager/Teleprompter.app
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep --sign - target/packager/Teleprompter.app
+          codesign --verify --deep --strict --verbose=2 target/packager/Teleprompter.app
+
+      # upload-artifact drops file permissions and symlinks, so the bundle is zipped
+      # with ditto first and the zip is what travels.
+      - name: Zip with ditto
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent target/packager/Teleprompter.app \
+            "dist/Teleprompter-${GITHUB_REF_NAME}-macos-universal.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows .exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
+          Copy-Item target/release/teleprompter.exe stage/Teleprompter.exe
+          Copy-Item docs/INSTALL.md stage/INSTALL.md
+          Copy-Item assets/fonts/OFL.txt stage/FONTS-LICENSE.txt
+          Compress-Archive -Path stage/* -DestinationPath "dist/Teleprompter-$env:GITHUB_REF_NAME-windows-x64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release with both zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            --title "Teleprompter $GITHUB_REF_NAME" \
+            --notes-file docs/INSTALL.md

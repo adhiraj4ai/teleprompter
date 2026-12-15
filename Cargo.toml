@@ -6,6 +6,20 @@ description = "A teleprompter that stays out of your screen share."
 license-file = "LICENSE"
 publish = false
 
+[package.metadata.packager]
+product-name = "Teleprompter"
+identifier = "app.teleprompter.desktop"
+formats = ["app"]
+category = "Productivity"
+out-dir = "target/packager"
+binaries = [{ path = "teleprompter", main = true }]
+# The bundled fonts' licence travels with them.
+resources = ["assets/fonts/OFL.txt"]
+
+[package.metadata.packager.macos]
+# ScreenCaptureKit, used by "Test my share", arrived in macOS 12.3.
+minimum-system-version = "12.3"
+
 [dependencies]
 directories = "6"
 eframe = "0.38"

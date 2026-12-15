@@ -30,6 +30,13 @@ Settings live in `settings.toml` and recent Scripts in `state.json`, in the OS c
 
 Delete them to reset. A file that can't be read is renamed to `*.bad` and defaults are used.
 
+## Share a build
+
+Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The Release workflow
+builds a universal, ad-hoc signed macOS `.app` and a Windows `.exe`, zips them, and
+attaches both to a GitHub release. Send recipients [docs/INSTALL.md](docs/INSTALL.md), and
+run through [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) before sharing.
+
 ## Develop
 
     cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test

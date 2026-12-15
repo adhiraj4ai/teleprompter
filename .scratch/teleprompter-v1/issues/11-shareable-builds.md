@@ -4,8 +4,8 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Release workflow with a macOS and Windows matrix, archiving the `.app` before upload
-- [ ] cargo-packager config for the `.app` bundle
-- [ ] `docs/INSTALL.md` (recipient note) and `RELEASE_CHECKLIST.md`
+- [x] Release workflow with a macOS and Windows matrix, archiving the `.app` before upload
+- [x] cargo-packager config for the `.app` bundle
+- [x] `docs/INSTALL.md` (recipient note) and `RELEASE_CHECKLIST.md`
