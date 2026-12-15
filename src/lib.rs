@@ -8,6 +8,7 @@
 pub mod app;
 pub mod hotkeys;
 pub mod persist;
+pub mod platform;
 pub mod reading;
 pub mod script;
 pub mod settings;

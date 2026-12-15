@@ -311,6 +311,7 @@ pub struct StateFile {
     /// Newest first.
     recent: Vec<PathBuf>,
     positions: Vec<PositionEntry>,
+    share_tip_seen: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -331,6 +332,7 @@ impl From<&AppState> for StateFile {
                     section,
                 })
                 .collect(),
+            share_tip_seen: state.share_tip_seen,
         }
     }
 }
@@ -342,7 +344,9 @@ impl From<StateFile> for AppState {
             .into_iter()
             .map(|entry| (entry.script, entry.section))
             .collect();
-        AppState::new(RecentScripts::from_paths(file.recent), positions)
+        let mut state = AppState::new(RecentScripts::from_paths(file.recent), positions);
+        state.share_tip_seen = file.share_tip_seen;
+        state
     }
 }
 

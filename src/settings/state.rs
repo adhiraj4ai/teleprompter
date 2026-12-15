@@ -10,13 +10,19 @@ use super::RecentScripts;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppState {
     pub recent: RecentScripts,
+    /// The presenter has seen the first-launch screen-share tip.
+    pub share_tip_seen: bool,
     /// Section index (counted from 0) per Script. Kept only for recent Scripts.
     positions: BTreeMap<PathBuf, usize>,
 }
 
 impl AppState {
     pub fn new(recent: RecentScripts, positions: BTreeMap<PathBuf, usize>) -> Self {
-        let mut state = Self { recent, positions };
+        let mut state = Self {
+            recent,
+            share_tip_seen: false,
+            positions,
+        };
         state.forget_stale_positions();
         state
     }

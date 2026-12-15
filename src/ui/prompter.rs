@@ -54,6 +54,8 @@ pub struct PrompterView<'a> {
     pub appearance: &'a Appearance,
     /// Hidden windows stay alive, so their screen-share exclusion holds when shown again.
     pub visible: bool,
+    /// Warn that this system can't keep the window out of shares.
+    pub share_badge: bool,
 }
 
 pub fn viewport_id() -> egui::ViewportId {
@@ -143,6 +145,9 @@ impl PrompterWindow {
         ui.painter().with_clip_rect(clip).extend(shapes);
 
         paint_reading_line(ui.painter(), rect, line_y);
+        if view.share_badge {
+            paint_share_badge(ui.painter(), rect);
+        }
         if let Some(seconds) = view.reading.countdown_display() {
             paint_countdown(ui.painter(), rect, seconds);
         }
@@ -280,6 +285,19 @@ fn input_events(ctx: &egui::Context, events: &mut Vec<PrompterEvent>) {
     if let Some(path) = super::editor::first_dropped_file(ctx) {
         events.push(PrompterEvent::Dropped(path));
     }
+}
+
+/// "May be visible in shares", in the top-left corner under the drag strip.
+fn paint_share_badge(painter: &egui::Painter, rect: egui::Rect) {
+    let at = rect.left_top() + egui::vec2(MARGIN, HANDLE_HEIGHT + 4.0);
+    let galley = painter.layout_no_wrap(
+        "⚠ May be visible in shares".to_owned(),
+        egui::FontId::proportional(13.0),
+        egui::Color32::from_rgb(40, 20, 0),
+    );
+    let badge = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(6.0, 3.0));
+    painter.rect_filled(badge, 4.0, egui::Color32::from_rgb(250, 200, 90));
+    painter.galley(at, galley, egui::Color32::PLACEHOLDER);
 }
 
 fn script_shapes(

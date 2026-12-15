@@ -3,6 +3,7 @@
 mod dialogs;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -14,6 +15,7 @@ use crate::hotkeys::{
     needs_permission,
 };
 use crate::persist::{FileStore, Loaded, NullStore, Store};
+use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
 use crate::reading::{Anchors, Command, Jump, Reading};
 use crate::script::{ScriptDocument, ScriptError, section_starts, section_title};
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
@@ -57,6 +59,8 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 dialogs: Box::new(NativeDialogs),
                 store,
                 hotkeys,
+                share_safety: Os::current().share_safety(),
+                share_tester: crate::platform::share_tester(),
             });
             if let Some(err) = hotkey_error {
                 app.report_error(format!(
@@ -76,6 +80,9 @@ pub struct Services {
     pub dialogs: Box<dyn FileDialogs>,
     pub store: Box<dyn Store>,
     pub hotkeys: Box<dyn HotkeyService>,
+    /// How far this OS keeps the windows out of shares.
+    pub share_safety: ShareSafety,
+    pub share_tester: Box<dyn ShareTester>,
 }
 
 /// What to do once unsaved changes have been dealt with.
@@ -111,6 +118,10 @@ pub struct TeleprompterApp {
     hotkey_service: Box<dyn HotkeyService>,
     /// What the OS currently has registered, so changes are re-registered once.
     registered_hotkeys: Option<Bindings>,
+    share_safety: ShareSafety,
+    share_tester: Box<dyn ShareTester>,
+    /// Where a running share test will report.
+    share_test: Option<mpsc::Receiver<ShareTestResult>>,
     state: AppState,
     /// What was last written, so only real changes are saved.
     saved_settings: Settings,
@@ -125,6 +136,8 @@ impl TeleprompterApp {
             dialogs,
             store,
             hotkeys: hotkey_service,
+            share_safety,
+            share_tester,
         } = services;
         let mut notices = Notices::default();
         let settings = take_notice(store.load_settings(), &mut notices);
@@ -133,6 +146,8 @@ impl TeleprompterApp {
             notices.error(format!("Global hotkeys: {problem}"));
         }
         let launch = settings.clone().for_launch();
+        let pending =
+            (share_safety.needs_tip() && !state.share_tip_seen).then_some(PendingChoice::ShareTip);
         Self {
             document: ScriptDocument::new_untitled(),
             edit_buffer: String::new(),
@@ -145,7 +160,7 @@ impl TeleprompterApp {
             end_offset: 0.0,
             anchors: Anchors::default(),
             notices,
-            pending: None,
+            pending,
             quit_confirmed: false,
             resume_to: None,
             exclusion: ScreenShareExclusion::default(),
@@ -153,6 +168,9 @@ impl TeleprompterApp {
             store,
             hotkey_service,
             registered_hotkeys: None,
+            share_safety,
+            share_tester,
+            share_test: None,
             saved_state: state.clone(),
             state,
             saved_settings: settings,
@@ -181,6 +199,48 @@ impl TeleprompterApp {
 
     pub fn prompter_visible(&self) -> bool {
         self.prompter_visible
+    }
+
+    pub fn share_safety(&self) -> ShareSafety {
+        self.share_safety
+    }
+
+    pub fn share_test_running(&self) -> bool {
+        self.share_test.is_some()
+    }
+
+    /// Starts "Test my share". The result arrives through [`Self::poll_share_test`].
+    fn start_share_test(&mut self) {
+        if self.share_test.is_some() || !self.share_tester.available() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.share_test = Some(receiver);
+        self.share_tester.start(Box::new(move |result| {
+            // The app may have quit before the test finished; nothing is waiting then.
+            let _ = sender.send(result);
+        }));
+    }
+
+    /// Turns a finished share test into a notice.
+    pub fn poll_share_test(&mut self) {
+        let Some(receiver) = &self.share_test else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(crate::platform::ShareTestError::Failed(
+                "the test stopped without an answer".into(),
+            )),
+        };
+        self.share_test = None;
+        let (good, text) = crate::platform::describe(&result);
+        if good {
+            self.notices.info(text);
+        } else {
+            self.notices.error(text);
+        }
     }
 
     /// Shows an error on the notice bar.
@@ -354,6 +414,12 @@ impl TeleprompterApp {
             EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
             EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
             EditorAction::SetPrompterVisible(visible) => self.prompter_visible = visible,
+            EditorAction::ShowShareTip => self.pending = Some(PendingChoice::ShareTip),
+            EditorAction::DismissShareTip => {
+                self.pending = None;
+                self.state.share_tip_seen = true;
+            }
+            EditorAction::TestShare => self.start_share_test(),
             EditorAction::AllowPermission => {
                 if let Some(PendingChoice::HotkeyPermission { action, binding }) =
                     self.pending.take()
@@ -572,6 +638,11 @@ impl eframe::App for TeleprompterApp {
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
             prompter_visible: self.prompter_visible,
+            share: editor::ShareView {
+                safety: self.share_safety,
+                test_available: self.share_tester.available(),
+                test_running: self.share_test.is_some(),
+            },
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
         };
@@ -585,6 +656,7 @@ impl eframe::App for TeleprompterApp {
             reading: &self.reading,
             appearance: &self.appearance,
             visible: self.prompter_visible,
+            share_badge: self.share_safety.needs_badge(),
         };
         let prompter = self.prompter_window.show(&ctx, view);
         self.apply_layout(prompter.end_offset, prompter.anchors);
@@ -595,6 +667,10 @@ impl eframe::App for TeleprompterApp {
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
         self.exclusion.ensure(&ctx, prompter::viewport_id());
         self.run_hotkeys();
+        self.poll_share_test();
+        if self.share_test.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         self.handle_close_request(&ctx);
         self.persist_now_and_then(Instant::now());
         if self.reading.is_animating() {

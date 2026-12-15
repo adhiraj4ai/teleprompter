@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::hotkeys::{Binding, Bindings, HotkeyAction};
+use crate::platform::{SHARE_TIP, ShareSafety};
 use crate::reading::{Jump, Phase, Reading};
 use crate::script::ScriptDocument;
 use crate::settings::{
@@ -40,6 +41,9 @@ pub enum EditorAction {
     /// Go ahead with a binding that needs an OS permission.
     AllowPermission,
     SetPrompterVisible(bool),
+    ShowShareTip,
+    DismissShareTip,
+    TestShare,
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
@@ -69,6 +73,17 @@ pub enum PendingChoice<Next> {
         action: HotkeyAction,
         binding: Binding,
     },
+    /// The safe-setup advice for screen sharing.
+    ShareTip,
+}
+
+/// What the editor shows about screen-share safety.
+#[derive(Debug, Clone, Copy)]
+pub struct ShareView {
+    pub safety: ShareSafety,
+    /// "Test my share" exists on this OS.
+    pub test_available: bool,
+    pub test_running: bool,
 }
 
 /// Read-only state the editor window draws.
@@ -79,6 +94,7 @@ pub struct EditorView<'a, Next> {
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
     pub prompter_visible: bool,
+    pub share: ShareView,
     pub pending: Option<&'a PendingChoice<Next>>,
     /// Recently opened Scripts, newest first.
     pub recent: &'a [PathBuf],
@@ -98,7 +114,8 @@ pub fn show<Next>(
     dropped_files(&ctx, &mut actions);
 
     egui::Panel::top("menu").show(ui, |ui| {
-        menu(ui, view.recent, &mut actions);
+        menu(ui, view.recent, view.share, &mut actions);
+        share_status(ui, view.share, &mut actions);
         notices.show(ui);
         reading_controls(ui, view.reading, &mut actions);
         appearance_controls(ui, view.appearance, view.prompter_visible, &mut actions);
@@ -127,7 +144,7 @@ fn set_title(ctx: &egui::Context, document: &ScriptDocument) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 }
 
-fn menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
+fn menu(ui: &mut egui::Ui, recent: &[PathBuf], share: ShareView, actions: &mut Vec<EditorAction>) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
             menu_items(
@@ -150,6 +167,48 @@ fn menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) 
             ui.separator();
             menu_items(ui, actions, [("Quit", EditorAction::Quit)]);
         });
+        ui.menu_button("Help", |ui| {
+            menu_items(
+                ui,
+                actions,
+                [("Screen-share tips", EditorAction::ShowShareTip)],
+            );
+            if share.test_available {
+                let test = ui.add_enabled(!share.test_running, egui::Button::new("Test my share"));
+                if test.clicked() {
+                    actions.push(EditorAction::TestShare);
+                }
+            }
+        });
+    });
+}
+
+/// One line saying how far the windows are kept out of shares, with "Test my share".
+fn share_status(ui: &mut egui::Ui, share: ShareView, actions: &mut Vec<EditorAction>) {
+    ui.horizontal(|ui| {
+        let (icon, colour) = match share.safety {
+            ShareSafety::Hidden => ("✔", egui::Color32::from_rgb(120, 200, 140)),
+            ShareSafety::HiddenWhereAllowed => ("ℹ", egui::Color32::from_rgb(230, 200, 110)),
+            ShareSafety::MayBeVisible => ("⚠", egui::Color32::from_rgb(240, 120, 110)),
+        };
+        ui.colored_label(colour, format!("{icon} {}", share.safety.label()))
+            .on_hover_text(share.safety.explanation());
+        if share.test_available {
+            let label = if share.test_running {
+                "Testing…"
+            } else {
+                "Test my share"
+            };
+            let button = ui
+                .add_enabled(!share.test_running, egui::Button::new(label).small())
+                .on_hover_text(
+                    "Asks macOS whether the Prompter can be captured. Needs Screen Recording \
+                     permission. A good sign, not proof.",
+                );
+            if button.clicked() {
+                actions.push(EditorAction::TestShare);
+            }
+        }
     });
 }
 
@@ -423,6 +482,17 @@ fn choice_dialog<Next>(
                         actions.push(EditorAction::CancelChoice);
                     }
                 });
+            }
+            PendingChoice::ShareTip => {
+                ui.heading("Keeping the Prompter out of your share");
+                ui.label(SHARE_TIP);
+                ui.label(
+                    egui::RichText::new("You can see this again under Help › Screen-share tips.")
+                        .weak(),
+                );
+                if ui.button("Got it").clicked() {
+                    actions.push(EditorAction::DismissShareTip);
+                }
             }
             PendingChoice::OpenLossy { path } => {
                 ui.heading("This file isn't UTF-8 or UTF-16 text");

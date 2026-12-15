@@ -4,8 +4,13 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Exclusion capability from the OS version is a pure function (tests per platform and build)
-- [ ] The first-launch tip shows once and is remembered
-- [ ] The "Test my share" result handling is tested behind a trait. The real capture lives only in the macOS module
+- [x] Exclusion capability from the OS version is a pure function (tests per platform and build)
+- [x] The first-launch tip shows once and is remembered
+- [x] The "Test my share" result handling is tested behind a trait. The real capture lives only in the macOS module
+
+**Implementation note:** "Test my share" asks ScreenCaptureKit for the list of windows it
+can capture and checks whether the Prompter is on it, rather than comparing screenshot
+pixels. A listed window is one an entire-screen share can show. It still asks for Screen
+Recording permission only when clicked, and still reads as a signal, not proof.

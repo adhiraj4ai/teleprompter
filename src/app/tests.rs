@@ -101,6 +101,9 @@ fn app_with_hotkeys(
         dialogs: Box::new(dialogs),
         store: Box::new(store),
         hotkeys: Box::new(hotkeys),
+        // A real promise, so the first-launch tip stays out of unrelated tests.
+        share_safety: ShareSafety::Hidden,
+        share_tester: Box::new(crate::platform::NoShareTest),
     })
 }
 
@@ -875,4 +878,122 @@ fn broken_saved_hotkeys_are_reported_at_launch() {
     let app = app_with(FakeDialogs::default(), store);
 
     assert!(notice_texts(&app)[0].starts_with("Global hotkeys:"));
+}
+
+// ----- Screen-share safety -----
+
+use crate::platform::{ShareTestError, ShareTestOutcome};
+
+/// Answers with a canned result, now or (with `None`) never.
+struct FakeShareTest(Option<ShareTestResult>);
+
+impl ShareTester for FakeShareTest {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn start(&self, done: Box<dyn FnOnce(ShareTestResult) + Send>) {
+        if let Some(result) = self.0.clone() {
+            done(result);
+        }
+    }
+}
+
+fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> TeleprompterApp {
+    TeleprompterApp::new(Services {
+        dialogs: Box::new(FakeDialogs::default()),
+        store: Box::new(store),
+        hotkeys: Box::new(FakeHotkeys::default()),
+        share_safety: safety,
+        share_tester: Box::new(tester),
+    })
+}
+
+#[test]
+fn the_share_tip_shows_once_on_first_launch() {
+    let store = MemoryStore::default();
+    let mut app = app_on(
+        ShareSafety::HiddenWhereAllowed,
+        store.clone(),
+        FakeShareTest(None),
+    );
+    assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
+
+    app.handle(EditorAction::DismissShareTip);
+    app.persist();
+    assert!(app.pending().is_none());
+
+    let relaunched = app_on(ShareSafety::HiddenWhereAllowed, store, FakeShareTest(None));
+    assert!(relaunched.pending().is_none());
+}
+
+#[test]
+fn the_share_tip_is_skipped_where_exclusion_is_a_real_promise() {
+    let app = app_on(
+        ShareSafety::Hidden,
+        MemoryStore::default(),
+        FakeShareTest(None),
+    );
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn the_share_tip_can_be_shown_again_from_help() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::ShowShareTip);
+    assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
+}
+
+#[test]
+fn a_share_test_result_becomes_a_notice() {
+    let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterVisible)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    assert!(!app.share_test_running());
+    let notice = &app.notices().items()[0];
+    assert_eq!(notice.level, crate::ui::notices::NoticeLevel::Error);
+    assert!(notice.text.contains("can be captured"));
+}
+
+#[test]
+fn a_hidden_prompter_is_reported_as_good_news() {
+    let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterHidden)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    let notice = &app.notices().items()[0];
+    assert_eq!(notice.level, crate::ui::notices::NoticeLevel::Info);
+}
+
+#[test]
+fn a_share_test_that_never_answers_ends_with_an_error() {
+    let mut app = app_on(
+        ShareSafety::Hidden,
+        MemoryStore::default(),
+        FakeShareTest(None),
+    );
+
+    app.handle(EditorAction::TestShare);
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    // The fake dropped its callback without answering: that ends the test with an error.
+    assert!(!app.share_test_running());
+    assert!(notice_texts(&app)[0].contains("could not run"));
+}
+
+#[test]
+fn a_refused_permission_explains_where_to_allow_it() {
+    let tester = FakeShareTest(Some(Err(ShareTestError::PermissionDenied)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    assert!(notice_texts(&app)[0].contains("Screen Recording"));
 }

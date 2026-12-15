@@ -216,6 +216,7 @@ mod tests {
         state.opened(Path::new("/talks/a.md"));
         state.opened(Path::new("/talks/b.txt"));
         state.set_section(Path::new("/talks/a.md"), Some(3));
+        state.share_tip_seen = true;
 
         store.save_state(&state).unwrap();
 
