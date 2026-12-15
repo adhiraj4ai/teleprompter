@@ -6,11 +6,12 @@ use eframe::egui;
 
 use crate::reading::{Jump, Phase, Reading};
 use crate::script::ScriptDocument;
+use crate::settings::{Appearance, FontSize, Placement, Rgb};
 
 use super::notices::Notices;
 
 /// What the presenter asked for in the editor window this frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EditorAction {
     Open,
     OpenPath(PathBuf),
@@ -25,6 +26,10 @@ pub enum EditorAction {
     Slower,
     SetCountdown(bool),
     Jump(Jump),
+    FontLarger,
+    FontSmaller,
+    FontReset,
+    SetAppearance(Appearance),
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
@@ -42,6 +47,7 @@ pub enum PendingChoice<Next> {
 pub struct EditorView<'a, Next> {
     pub document: &'a ScriptDocument,
     pub reading: &'a Reading,
+    pub appearance: &'a Appearance,
     pub pending: Option<&'a PendingChoice<Next>>,
 }
 
@@ -61,6 +67,7 @@ pub fn show<Next>(
         menu(ui, &mut actions);
         notices.show(ui);
         reading_controls(ui, view.reading, &mut actions);
+        appearance_controls(ui, view.appearance, &mut actions);
     });
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -185,6 +192,62 @@ fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<Edit
             actions.push(EditorAction::SetCountdown(countdown));
         }
     });
+}
+
+fn appearance_controls(
+    ui: &mut egui::Ui,
+    appearance: &Appearance,
+    actions: &mut Vec<EditorAction>,
+) {
+    let mut edited = appearance.clone();
+    egui::CollapsingHeader::new("Prompter window")
+        .id_salt("appearance")
+        .show(ui, |ui| {
+            let mut points = edited.font_size.points();
+            ui.add(
+                egui::Slider::new(&mut points, FontSize::MIN..=FontSize::MAX)
+                    .text("Font size (pt)"),
+            );
+            edited.font_size = FontSize::new(points);
+
+            let mut transparency = edited.transparency;
+            ui.add(egui::Slider::new(&mut transparency, 0.0..=1.0).text("Background transparency"));
+            edited.set_transparency(transparency);
+
+            ui.horizontal(|ui| {
+                ui.label("Text");
+                color_picker(ui, &mut edited.text_color);
+                ui.label("Background");
+                color_picker(ui, &mut edited.background_color);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut edited.always_on_top, "Always on top");
+                ui.checkbox(&mut edited.mirror, "Mirror");
+                ui.checkbox(&mut edited.click_through, "Click-through")
+                    .on_hover_text("The Prompter ignores the mouse. Untick here to get it back.");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Position");
+                for preset in Placement::PRESETS {
+                    if ui
+                        .selectable_label(edited.placement == preset, preset.label())
+                        .clicked()
+                    {
+                        edited.placement = preset;
+                    }
+                }
+            });
+        });
+    if &edited != appearance {
+        actions.push(EditorAction::SetAppearance(edited));
+    }
+}
+
+fn color_picker(ui: &mut egui::Ui, color: &mut Rgb) {
+    let mut rgb = [color.0, color.1, color.2];
+    if ui.color_edit_button_srgb(&mut rgb).changed() {
+        *color = Rgb(rgb[0], rgb[1], rgb[2]);
+    }
 }
 
 fn choice_dialog<Next>(

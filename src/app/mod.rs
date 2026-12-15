@@ -10,7 +10,9 @@ pub use dialogs::{FileDialogs, NativeDialogs};
 
 use crate::reading::{Anchors, Reading};
 use crate::script::{ScriptDocument, ScriptError};
+use crate::settings::{Appearance, FontSize, Placement};
 use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
+use crate::ui::prompter::{PrompterEvent, PrompterView, PrompterWindow};
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices, prompter};
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
@@ -29,6 +31,8 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
         options,
         Box::new(|cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
+            // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             crate::ui::fonts::install(&cc.egui_ctx);
             let mut app = TeleprompterApp::new(Box::new(NativeDialogs));
             if let Some(path) = initial_script {
@@ -53,6 +57,8 @@ pub struct TeleprompterApp {
     /// The editor's text buffer. Copied into the document only when it changes.
     edit_buffer: String,
     reading: Reading,
+    appearance: Appearance,
+    prompter_window: PrompterWindow,
     /// From the Prompter window's last layout.
     end_offset: f32,
     anchors: Anchors,
@@ -69,6 +75,8 @@ impl TeleprompterApp {
             document: ScriptDocument::new_untitled(),
             edit_buffer: String::new(),
             reading: Reading::default(),
+            appearance: Appearance::default(),
+            prompter_window: PrompterWindow::default(),
             end_offset: 0.0,
             anchors: Anchors::default(),
             notices: Notices::default(),
@@ -85,6 +93,10 @@ impl TeleprompterApp {
 
     pub fn reading(&self) -> &Reading {
         &self.reading
+    }
+
+    pub fn appearance(&self) -> &Appearance {
+        &self.appearance
     }
 
     pub fn notices(&self) -> &Notices {
@@ -117,6 +129,14 @@ impl TeleprompterApp {
             EditorAction::Slower => self.reading.slower(),
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
             EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
+            EditorAction::FontLarger => {
+                self.appearance.font_size = self.appearance.font_size.larger()
+            }
+            EditorAction::FontSmaller => {
+                self.appearance.font_size = self.appearance.font_size.smaller()
+            }
+            EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
+            EditorAction::SetAppearance(appearance) => self.appearance = appearance,
             EditorAction::SaveThenContinue => self.resolve_unsaved(true),
             EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
             EditorAction::OpenLossy => self.open_lossy(),
@@ -230,6 +250,22 @@ impl TeleprompterApp {
         }
     }
 
+    /// Turns what happened in the Prompter window into app actions.
+    pub fn handle_prompter(&mut self, event: PrompterEvent) {
+        let action = match event {
+            PrompterEvent::TogglePlay => EditorAction::TogglePlay,
+            PrompterEvent::FontLarger => EditorAction::FontLarger,
+            PrompterEvent::FontSmaller => EditorAction::FontSmaller,
+            PrompterEvent::FontReset => EditorAction::FontReset,
+            PrompterEvent::Dropped(path) => EditorAction::OpenPath(path),
+            PrompterEvent::Moved(point) => {
+                self.appearance.placement = Placement::Custom(point);
+                return;
+            }
+        };
+        self.handle(action);
+    }
+
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested && !self.quit_confirmed {
@@ -246,11 +282,13 @@ impl eframe::App for TeleprompterApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.stable_dt).min(MAX_FRAME_SECONDS);
-        self.reading.tick(dt, prompter::FONT_SIZE, self.end_offset);
+        self.reading
+            .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
         let view = EditorView {
             document: &self.document,
             reading: &self.reading,
+            appearance: &self.appearance,
             pending: self.pending.as_ref(),
         };
         let actions = editor::show(ui, view, &mut self.edit_buffer, &mut self.notices);
@@ -258,15 +296,17 @@ impl eframe::App for TeleprompterApp {
             self.handle(action);
         }
 
-        let prompter = prompter::show(&ctx, &self.document, &self.reading);
+        let view = PrompterView {
+            document: &self.document,
+            reading: &self.reading,
+            appearance: &self.appearance,
+        };
+        let prompter = self.prompter_window.show(&ctx, view);
         self.end_offset = prompter.end_offset;
         self.anchors = prompter.anchors;
         self.reading.clamp_to(self.end_offset);
-        if prompter.toggle_play {
-            self.handle(EditorAction::TogglePlay);
-        }
-        if let Some(path) = prompter.dropped_file {
-            self.handle(EditorAction::OpenPath(path));
+        for event in prompter.events {
+            self.handle_prompter(event);
         }
 
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
@@ -275,6 +315,11 @@ impl eframe::App for TeleprompterApp {
         if self.reading.is_animating() {
             ctx.request_repaint();
         }
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Transparent, so the Prompter's own background alpha decides what shows through.
+        [0.0; 4]
     }
 }
 

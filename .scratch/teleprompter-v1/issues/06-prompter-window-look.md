@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Preset position maths is a pure function of the monitor size and window size (tests)
 - [ ] Font size clamps to 16 to 120, and the zoom shortcuts are tested

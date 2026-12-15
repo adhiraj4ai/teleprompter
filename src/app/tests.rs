@@ -233,3 +233,43 @@ fn jump_actions_use_the_last_layout() {
     app.handle(EditorAction::Jump(crate::reading::Jump::PreviousParagraph));
     assert_eq!(app.reading().offset(), 60.0);
 }
+
+#[test]
+fn font_shortcuts_change_the_prompter_font_within_limits() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::FontLarger);
+    assert_eq!(app.appearance().font_size.points(), 44.0);
+    for _ in 0..40 {
+        app.handle_prompter(PrompterEvent::FontSmaller);
+    }
+    assert_eq!(app.appearance().font_size.points(), FontSize::MIN);
+    app.handle_prompter(PrompterEvent::FontReset);
+    assert_eq!(app.appearance().font_size, FontSize::DEFAULT);
+}
+
+#[test]
+fn dragging_the_prompter_makes_a_custom_placement() {
+    let mut app = app(FakeDialogs::default());
+    let point = crate::settings::Point { x: 10.0, y: 20.0 };
+    app.handle_prompter(PrompterEvent::Moved(point));
+    assert_eq!(app.appearance().placement, Placement::Custom(point));
+}
+
+#[test]
+fn appearance_changes_from_the_editor_are_applied() {
+    let mut app = app(FakeDialogs::default());
+    let mut changed = app.appearance().clone();
+    changed.mirror = true;
+    changed.always_on_top = false;
+    app.handle(EditorAction::SetAppearance(changed.clone()));
+    assert_eq!(app.appearance(), &changed);
+}
+
+#[test]
+fn a_file_dropped_on_the_prompter_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "dropped.md", "# Hi");
+    let mut app = app(FakeDialogs::default());
+    app.handle_prompter(PrompterEvent::Dropped(path));
+    assert_eq!(app.document().display_name(), "dropped.md");
+}
