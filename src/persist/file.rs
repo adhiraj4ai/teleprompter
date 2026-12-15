@@ -200,7 +200,12 @@ mod tests {
         store.save_settings(&settings).unwrap();
 
         let text = std::fs::read_to_string(store.dir().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("click_through"), "{text}");
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("click_through")),
+            "{text}"
+        );
         assert!(!store.load_settings().value.appearance.click_through);
     }
 

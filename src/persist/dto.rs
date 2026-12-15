@@ -2,10 +2,12 @@
 //! so those stay free of serde. Every field has a default, so older or hand-edited files
 //! with missing keys still load.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::SpeedLevel;
 use crate::settings::{
     AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
@@ -18,6 +20,7 @@ pub struct SettingsFile {
     prompter: PrompterSection,
     reading: ReadingSection,
     mouse: MouseSection,
+    hotkeys: HotkeysSection,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -37,6 +40,48 @@ struct PrompterSection {
 struct ReadingSection {
     speed: u8,
     countdown: bool,
+}
+
+/// `action = "Ctrl+Alt+Space"`, with `""` for no hotkey. Actions left out keep their
+/// default; unknown action names are ignored so newer files still load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(
+    try_from = "BTreeMap<String, String>",
+    into = "BTreeMap<String, String>"
+)]
+struct HotkeysSection(Bindings);
+
+impl TryFrom<BTreeMap<String, String>> for HotkeysSection {
+    type Error = String;
+
+    fn try_from(table: BTreeMap<String, String>) -> Result<Self, Self::Error> {
+        let mut bindings = Bindings::default();
+        for action in HotkeyAction::ALL {
+            let Some(text) = table.get(action.key_name()) else {
+                continue;
+            };
+            let binding = match text.trim() {
+                "" => None,
+                text => Some(text.parse::<Binding>().map_err(|e| e.to_string())?),
+            };
+            bindings.assign(action, binding);
+        }
+        Ok(Self(bindings))
+    }
+}
+
+impl From<HotkeysSection> for BTreeMap<String, String> {
+    fn from(HotkeysSection(bindings): HotkeysSection) -> Self {
+        HotkeyAction::ALL
+            .into_iter()
+            .map(|action| {
+                let text = bindings
+                    .get(action)
+                    .map_or_else(String::new, |b| b.to_string());
+                (action.key_name().to_owned(), text)
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -201,6 +246,7 @@ impl From<&Settings> for SettingsFile {
                 countdown: settings.countdown,
             },
             mouse: settings.mouse.into(),
+            hotkeys: HotkeysSection(settings.hotkeys.clone()),
         }
     }
 }
@@ -224,6 +270,7 @@ impl From<SettingsFile> for Settings {
             speed: SpeedLevel::new(file.reading.speed),
             countdown: file.reading.countdown,
             mouse: file.mouse.into(),
+            hotkeys: file.hotkeys.0,
         }
     }
 }
@@ -341,6 +388,57 @@ mod tests {
         assert!(text.contains("double_click = \"next-section\""), "{text}");
         let back: SettingsFile = toml::from_str(&text).unwrap();
         assert_eq!(Settings::from(back).mouse, settings.mouse);
+    }
+
+    #[test]
+    fn hotkeys_round_trip_including_unbound_ones() {
+        let mut settings = Settings::default();
+        let pedal: Binding = "PageDown".parse().unwrap();
+        settings
+            .hotkeys
+            .set(HotkeyAction::NextSection, Some(pedal))
+            .unwrap();
+        settings
+            .hotkeys
+            .set(HotkeyAction::TogglePrompter, None)
+            .unwrap();
+
+        let text = toml::to_string(&SettingsFile::from(&settings)).unwrap();
+
+        assert!(text.contains("next_section = \"PageDown\""), "{text}");
+        assert!(text.contains("toggle_prompter = \"\""), "{text}");
+        let back: SettingsFile = toml::from_str(&text).unwrap();
+        assert_eq!(Settings::from(back).hotkeys, settings.hotkeys);
+    }
+
+    #[test]
+    fn hotkeys_left_out_keep_their_defaults_and_unknown_ones_are_ignored() {
+        let file: SettingsFile = toml::from_str(
+            "[hotkeys]
+faster = \"Ctrl+Shift+Up\"
+teleport = \"F9\"
+",
+        )
+        .unwrap();
+        let hotkeys = Settings::from(file).hotkeys;
+        assert_eq!(
+            hotkeys.get(HotkeyAction::Faster).map(|b| b.to_string()),
+            Some("Ctrl+Shift+Up".to_owned())
+        );
+        assert_eq!(
+            hotkeys.get(HotkeyAction::Slower),
+            Bindings::default().get(HotkeyAction::Slower)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_hotkey_makes_the_file_unreadable() {
+        let result = toml::from_str::<SettingsFile>(
+            "[hotkeys]
+faster = \"Ctrl+Banana\"
+",
+        );
+        assert!(result.is_err());
     }
 
     #[test]

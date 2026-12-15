@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::{Jump, Phase, Reading};
 use crate::script::ScriptDocument;
 use crate::settings::{
@@ -33,6 +34,12 @@ pub enum EditorAction {
     FontReset,
     SetAppearance(Appearance),
     SetMouse(MouseActions),
+    /// Bind (or with `None`, unbind) a global hotkey.
+    SetHotkey(HotkeyAction, Option<Binding>),
+    ResetHotkeys,
+    /// Go ahead with a binding that needs an OS permission.
+    AllowPermission,
+    SetPrompterVisible(bool),
     SaveThenContinue,
     DiscardThenContinue,
     OpenLossy,
@@ -57,6 +64,11 @@ pub enum PendingChoice<Next> {
         title: String,
         section: usize,
     },
+    /// Explain the permission `binding` needs before binding it to `action`.
+    HotkeyPermission {
+        action: HotkeyAction,
+        binding: Binding,
+    },
 }
 
 /// Read-only state the editor window draws.
@@ -65,6 +77,8 @@ pub struct EditorView<'a, Next> {
     pub reading: &'a Reading,
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
+    pub hotkeys: &'a Bindings,
+    pub prompter_visible: bool,
     pub pending: Option<&'a PendingChoice<Next>>,
     /// Recently opened Scripts, newest first.
     pub recent: &'a [PathBuf],
@@ -79,6 +93,7 @@ pub fn show<Next>(
     let mut actions = Vec::new();
     let ctx = ui.ctx().clone();
     set_title(&ctx, view.document);
+    super::hotkeys::capture_keys(&ctx, &mut actions);
     shortcuts(&ctx, &mut actions);
     dropped_files(&ctx, &mut actions);
 
@@ -86,8 +101,9 @@ pub fn show<Next>(
         menu(ui, view.recent, &mut actions);
         notices.show(ui);
         reading_controls(ui, view.reading, &mut actions);
-        appearance_controls(ui, view.appearance, &mut actions);
+        appearance_controls(ui, view.appearance, view.prompter_visible, &mut actions);
         mouse_controls(ui, view.mouse, &mut actions);
+        super::hotkeys::controls(ui, view.hotkeys, &mut actions);
     });
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -253,12 +269,17 @@ fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<Edit
 fn appearance_controls(
     ui: &mut egui::Ui,
     appearance: &Appearance,
+    prompter_visible: bool,
     actions: &mut Vec<EditorAction>,
 ) {
     let mut edited = appearance.clone();
     egui::CollapsingHeader::new("Prompter window")
         .id_salt("appearance")
         .show(ui, |ui| {
+            let mut visible = prompter_visible;
+            if ui.checkbox(&mut visible, "Show the Prompter").changed() {
+                actions.push(EditorAction::SetPrompterVisible(visible));
+            }
             let mut points = edited.font_size.points();
             ui.add(
                 egui::Slider::new(&mut points, FontSize::MIN..=FontSize::MAX)
@@ -383,6 +404,22 @@ fn choice_dialog<Next>(
                         actions.push(EditorAction::Resume);
                     }
                     if ui.button("Start from the top").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
+            }
+            PendingChoice::HotkeyPermission { binding, .. } => {
+                ui.heading(format!("{} needs a permission", binding.label()));
+                ui.label(
+                    "macOS only lets apps watch media keys with Accessibility permission. \
+                     After you continue, allow Teleprompter in System Settings › Privacy & \
+                     Security › Accessibility. Ordinary key combinations need no permission.",
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Continue").clicked() {
+                        actions.push(EditorAction::AllowPermission);
+                    }
+                    if ui.button("Cancel").clicked() {
                         actions.push(EditorAction::CancelChoice);
                     }
                 });

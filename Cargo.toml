@@ -10,6 +10,7 @@ publish = false
 directories = "6"
 eframe = "0.38"
 egui_extras = { version = "0.38", features = ["file", "image"] }
+global-hotkey = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 rfd = "0.15"

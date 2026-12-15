@@ -52,6 +52,8 @@ pub struct PrompterView<'a> {
     pub document: &'a ScriptDocument,
     pub reading: &'a Reading,
     pub appearance: &'a Appearance,
+    /// Hidden windows stay alive, so their screen-share exclusion holds when shown again.
+    pub visible: bool,
 }
 
 pub fn viewport_id() -> egui::ViewportId {
@@ -78,7 +80,8 @@ impl PrompterWindow {
             .with_transparent(true)
             .with_has_shadow(false)
             .with_resizable(true)
-            .with_drag_and_drop(true);
+            .with_drag_and_drop(true)
+            .with_visible(view.visible);
 
         ctx.show_viewport_immediate(viewport_id(), builder, |ui, _class| {
             let mut output = PrompterOutput::default();

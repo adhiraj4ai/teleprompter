@@ -4,8 +4,8 @@
 
 **Blocked by:** 05, 06, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Default binding table and conflict detection are pure and tested
-- [ ] A hotkey service trait with a `global-hotkey` adapter. Registration errors become notices
-- [ ] Bindings persist
+- [x] Default binding table and conflict detection are pure and tested
+- [x] A hotkey service trait with a `global-hotkey` adapter. Registration errors become notices
+- [x] Bindings persist

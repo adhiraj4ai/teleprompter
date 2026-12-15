@@ -15,6 +15,7 @@ pub use placement::{Placement, Point, Size};
 pub use recent::RecentScripts;
 pub use state::AppState;
 
+use crate::hotkeys::Bindings;
 use crate::reading::SpeedLevel;
 
 /// Everything kept in the settings file.
@@ -25,6 +26,8 @@ pub struct Settings {
     /// Count 3-2-1 before scrolling starts.
     pub countdown: bool,
     pub mouse: MouseActions,
+    /// Global hotkeys.
+    pub hotkeys: Bindings,
 }
 
 impl Default for Settings {
@@ -34,6 +37,7 @@ impl Default for Settings {
             speed: SpeedLevel::default(),
             countdown: true,
             mouse: MouseActions::default(),
+            hotkeys: Bindings::default(),
         }
     }
 }

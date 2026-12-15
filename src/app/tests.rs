@@ -89,7 +89,51 @@ fn app(dialogs: FakeDialogs) -> TeleprompterApp {
 }
 
 fn app_with(dialogs: FakeDialogs, store: MemoryStore) -> TeleprompterApp {
-    TeleprompterApp::new(Box::new(dialogs), Box::new(store))
+    app_with_hotkeys(dialogs, store, FakeHotkeys::default())
+}
+
+fn app_with_hotkeys(
+    dialogs: FakeDialogs,
+    store: MemoryStore,
+    hotkeys: FakeHotkeys,
+) -> TeleprompterApp {
+    TeleprompterApp::new(Services {
+        dialogs: Box::new(dialogs),
+        store: Box::new(store),
+        hotkeys: Box::new(hotkeys),
+    })
+}
+
+/// What a [`FakeHotkeys`] was asked to do, shared with the test.
+#[derive(Default)]
+struct HotkeyLog {
+    registrations: Vec<Bindings>,
+    /// Bindings the "OS" refuses.
+    refuse: Vec<Binding>,
+    pressed: Vec<HotkeyAction>,
+}
+
+#[derive(Default, Clone)]
+struct FakeHotkeys(Rc<RefCell<HotkeyLog>>);
+
+impl HotkeyService for FakeHotkeys {
+    fn register(&mut self, bindings: &Bindings) -> Vec<crate::hotkeys::RegistrationError> {
+        let mut log = self.0.borrow_mut();
+        log.registrations.push(bindings.clone());
+        bindings
+            .bound()
+            .filter(|(_, binding)| log.refuse.contains(binding))
+            .map(|(action, binding)| crate::hotkeys::RegistrationError {
+                action,
+                binding,
+                reason: "taken".into(),
+            })
+            .collect()
+    }
+
+    fn poll(&mut self) -> Vec<HotkeyAction> {
+        std::mem::take(&mut self.0.borrow_mut().pressed)
+    }
 }
 
 fn file(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
@@ -661,4 +705,174 @@ fn mouse_choices_are_saved_and_restored() {
     let relaunched = app_with(FakeDialogs::default(), store);
 
     assert_eq!(relaunched.mouse(), mouse);
+}
+
+// ----- Global hotkeys -----
+
+use crate::hotkeys::{Key, Modifiers};
+
+fn ctrl_alt(key: Key) -> Binding {
+    Binding::new(Modifiers::CTRL_ALT, key)
+}
+
+#[test]
+fn hotkeys_are_registered_once_and_again_after_a_change() {
+    let hotkeys = FakeHotkeys::default();
+    let mut app = app_with_hotkeys(
+        FakeDialogs::default(),
+        MemoryStore::default(),
+        hotkeys.clone(),
+    );
+
+    app.run_hotkeys();
+    app.run_hotkeys();
+    assert_eq!(hotkeys.0.borrow().registrations, [Bindings::default()]);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::Faster,
+        Some(ctrl_alt(Key::F5)),
+    ));
+    app.run_hotkeys();
+
+    let log = hotkeys.0.borrow();
+    assert_eq!(log.registrations.len(), 2);
+    assert_eq!(
+        log.registrations[1].get(HotkeyAction::Faster),
+        Some(ctrl_alt(Key::F5))
+    );
+}
+
+#[test]
+fn a_refused_registration_is_shown_as_an_error() {
+    let hotkeys = FakeHotkeys::default();
+    hotkeys.0.borrow_mut().refuse.push(ctrl_alt(Key::Space));
+    let mut app = app_with_hotkeys(FakeDialogs::default(), MemoryStore::default(), hotkeys);
+
+    app.run_hotkeys();
+
+    let texts = notice_texts(&app);
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].contains("Play / pause"), "{}", texts[0]);
+}
+
+#[test]
+fn pressed_hotkeys_drive_the_reading() {
+    let hotkeys = FakeHotkeys::default();
+    let (_dir, mut app) = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(&dir, "talk.md", SECTIONED);
+        let mut app = app_with_hotkeys(
+            FakeDialogs::default(),
+            MemoryStore::default(),
+            hotkeys.clone(),
+        );
+        app.open_path(&path);
+        let (end, anchors) = sectioned_layout();
+        app.apply_layout(end, anchors);
+        (dir, app)
+    };
+    hotkeys.0.borrow_mut().pressed = vec![
+        HotkeyAction::Faster,
+        HotkeyAction::NextSection,
+        HotkeyAction::NextParagraph,
+    ];
+
+    app.run_hotkeys();
+
+    assert_eq!(app.reading().speed(), SpeedLevel::DEFAULT.faster());
+    assert_eq!(app.reading().offset(), 200.0);
+}
+
+#[test]
+fn hotkeys_toggle_click_through_and_the_prompter() {
+    let mut app = app(FakeDialogs::default());
+
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.hotkey(HotkeyAction::TogglePrompter);
+    assert!(app.appearance().click_through);
+    assert!(!app.prompter_visible());
+
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.handle(EditorAction::SetPrompterVisible(true));
+    assert!(!app.appearance().click_through);
+    assert!(app.prompter_visible());
+}
+
+#[test]
+fn a_binding_already_in_use_is_refused_with_a_notice() {
+    let mut app = app(FakeDialogs::default());
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::Slower,
+        Some(ctrl_alt(Key::Up)),
+    ));
+
+    assert_eq!(app.hotkeys(), &Bindings::default());
+    assert!(notice_texts(&app)[0].contains("Faster"));
+}
+
+#[test]
+fn space_alone_cannot_become_a_global_hotkey() {
+    let mut app = app(FakeDialogs::default());
+    let space = Binding::new(Modifiers::NONE, Key::Space);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::PlayPause,
+        Some(space),
+    ));
+
+    assert_eq!(app.hotkeys(), &Bindings::default());
+    assert_eq!(app.notices().items().len(), 1);
+}
+
+#[test]
+fn media_keys_ask_first_only_where_they_need_a_permission() {
+    let mut app = app(FakeDialogs::default());
+    let media = Binding::new(Modifiers::NONE, Key::MediaPlayPause);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::PlayPause,
+        Some(media),
+    ));
+
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            app.pending(),
+            Some(&PendingChoice::HotkeyPermission {
+                action: HotkeyAction::PlayPause,
+                binding: media
+            })
+        );
+        assert_ne!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
+        app.handle(EditorAction::AllowPermission);
+    }
+    assert!(app.pending().is_none());
+    assert_eq!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
+}
+
+#[test]
+fn hotkeys_are_saved_and_reset_to_defaults() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.handle(EditorAction::SetHotkey(HotkeyAction::TogglePrompter, None));
+    app.persist();
+    let relaunched = app_with(FakeDialogs::default(), store);
+    assert_eq!(relaunched.hotkeys().get(HotkeyAction::TogglePrompter), None);
+
+    app.handle(EditorAction::ResetHotkeys);
+    assert_eq!(app.hotkeys(), &Bindings::default());
+}
+
+#[test]
+fn broken_saved_hotkeys_are_reported_at_launch() {
+    let store = MemoryStore::default();
+    let mut saved = Settings::default();
+    saved
+        .hotkeys
+        .assign(HotkeyAction::Faster, Some(ctrl_alt(Key::Space)));
+    store.0.borrow_mut().settings = Some(saved);
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert!(notice_texts(&app)[0].starts_with("Global hotkeys:"));
 }

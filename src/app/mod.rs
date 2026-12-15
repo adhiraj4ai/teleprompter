@@ -9,8 +9,12 @@ use eframe::egui;
 
 pub use dialogs::{FileDialogs, NativeDialogs};
 
+use crate::hotkeys::{
+    Binding, Bindings, GlobalHotkeys, HotkeyAction, HotkeyService, NoHotkeys, known_clash,
+    needs_permission,
+};
 use crate::persist::{FileStore, Loaded, NullStore, Store};
-use crate::reading::{Anchors, Reading};
+use crate::reading::{Anchors, Command, Jump, Reading};
 use crate::script::{ScriptDocument, ScriptError, section_starts, section_title};
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
 use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
@@ -43,13 +47,35 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 Some(store) => Box::new(store),
                 None => Box::new(NullStore),
             };
-            let mut app = TeleprompterApp::new(Box::new(NativeDialogs), store);
+            let ctx = cc.egui_ctx.clone();
+            let (hotkeys, hotkey_error): (Box<dyn HotkeyService>, _) =
+                match GlobalHotkeys::new(move || ctx.request_repaint()) {
+                    Ok(service) => (Box::new(service), None),
+                    Err(err) => (Box::new(NoHotkeys), Some(err)),
+                };
+            let mut app = TeleprompterApp::new(Services {
+                dialogs: Box::new(NativeDialogs),
+                store,
+                hotkeys,
+            });
+            if let Some(err) = hotkey_error {
+                app.report_error(format!(
+                    "Global hotkeys are unavailable ({err}). The app still works with its own controls."
+                ));
+            }
             if let Some(path) = initial_script {
                 app.open_path(&path);
             }
             Ok(Box::new(app))
         }),
     )
+}
+
+/// What the app talks to outside itself. Tests pass fakes.
+pub struct Services {
+    pub dialogs: Box<dyn FileDialogs>,
+    pub store: Box<dyn Store>,
+    pub hotkeys: Box<dyn HotkeyService>,
 }
 
 /// What to do once unsaved changes have been dealt with.
@@ -68,7 +94,9 @@ pub struct TeleprompterApp {
     reading: Reading,
     appearance: Appearance,
     mouse: MouseActions,
+    hotkeys: Bindings,
     prompter_window: PrompterWindow,
+    prompter_visible: bool,
     /// From the Prompter window's last layout.
     end_offset: f32,
     anchors: Anchors,
@@ -80,6 +108,9 @@ pub struct TeleprompterApp {
     exclusion: ScreenShareExclusion,
     dialogs: Box<dyn FileDialogs>,
     store: Box<dyn Store>,
+    hotkey_service: Box<dyn HotkeyService>,
+    /// What the OS currently has registered, so changes are re-registered once.
+    registered_hotkeys: Option<Bindings>,
     state: AppState,
     /// What was last written, so only real changes are saved.
     saved_settings: Settings,
@@ -88,11 +119,19 @@ pub struct TeleprompterApp {
 }
 
 impl TeleprompterApp {
-    /// Starts with the settings and recent Scripts from `store`.
-    pub fn new(dialogs: Box<dyn FileDialogs>, store: Box<dyn Store>) -> Self {
+    /// Starts with the settings and recent Scripts from `services.store`.
+    pub fn new(services: Services) -> Self {
+        let Services {
+            dialogs,
+            store,
+            hotkeys: hotkey_service,
+        } = services;
         let mut notices = Notices::default();
         let settings = take_notice(store.load_settings(), &mut notices);
         let state = take_notice(store.load_state(), &mut notices);
+        for problem in settings.hotkeys.problems() {
+            notices.error(format!("Global hotkeys: {problem}"));
+        }
         let launch = settings.clone().for_launch();
         Self {
             document: ScriptDocument::new_untitled(),
@@ -100,7 +139,9 @@ impl TeleprompterApp {
             reading: Reading::new(launch.speed, launch.countdown),
             appearance: launch.appearance,
             mouse: launch.mouse,
+            hotkeys: launch.hotkeys,
             prompter_window: PrompterWindow::default(),
+            prompter_visible: true,
             end_offset: 0.0,
             anchors: Anchors::default(),
             notices,
@@ -110,6 +151,8 @@ impl TeleprompterApp {
             exclusion: ScreenShareExclusion::default(),
             dialogs,
             store,
+            hotkey_service,
+            registered_hotkeys: None,
             saved_state: state.clone(),
             state,
             saved_settings: settings,
@@ -128,6 +171,79 @@ impl TeleprompterApp {
             speed: self.reading.speed(),
             countdown: self.reading.countdown_enabled(),
             mouse: self.mouse,
+            hotkeys: self.hotkeys.clone(),
+        }
+    }
+
+    pub fn hotkeys(&self) -> &Bindings {
+        &self.hotkeys
+    }
+
+    pub fn prompter_visible(&self) -> bool {
+        self.prompter_visible
+    }
+
+    /// Shows an error on the notice bar.
+    pub fn report_error(&mut self, text: impl Into<String>) {
+        self.notices.error(text);
+    }
+
+    /// Registers the hotkeys with the OS if they changed, then carries out any that fired.
+    pub fn run_hotkeys(&mut self) {
+        if self.registered_hotkeys.as_ref() != Some(&self.hotkeys) {
+            for err in self.hotkey_service.register(&self.hotkeys) {
+                self.notices.error(err.to_string());
+            }
+            self.registered_hotkeys = Some(self.hotkeys.clone());
+        }
+        for action in self.hotkey_service.poll() {
+            self.hotkey(action);
+        }
+    }
+
+    /// Carries out a global hotkey's action.
+    pub fn hotkey(&mut self, action: HotkeyAction) {
+        let command = match action {
+            HotkeyAction::PlayPause => Command::TogglePlay,
+            HotkeyAction::Faster => Command::Faster,
+            HotkeyAction::Slower => Command::Slower,
+            HotkeyAction::PreviousParagraph => Command::Jump(Jump::PreviousParagraph),
+            HotkeyAction::NextParagraph => Command::Jump(Jump::NextParagraph),
+            HotkeyAction::PreviousSection => Command::Jump(Jump::PreviousSection),
+            HotkeyAction::NextSection => Command::Jump(Jump::NextSection),
+            HotkeyAction::ToggleClickThrough => {
+                self.appearance.click_through = !self.appearance.click_through;
+                return;
+            }
+            HotkeyAction::TogglePrompter => {
+                self.prompter_visible = !self.prompter_visible;
+                return;
+            }
+        };
+        self.reading.apply(command, &self.anchors, self.end_offset);
+    }
+
+    /// Rebinds `action`, first explaining a permission the binding needs.
+    fn request_hotkey(&mut self, action: HotkeyAction, binding: Option<Binding>) {
+        match binding {
+            Some(binding) if needs_permission(binding) => {
+                self.pending = Some(PendingChoice::HotkeyPermission { action, binding });
+            }
+            _ => self.set_hotkey(action, binding),
+        }
+    }
+
+    fn set_hotkey(&mut self, action: HotkeyAction, binding: Option<Binding>) {
+        match self.hotkeys.set(action, binding) {
+            Ok(()) => {
+                if let Some(what) = binding.and_then(known_clash) {
+                    self.notices.info(format!(
+                        "{} is also used for {what}. If it doesn't work, choose another.",
+                        binding.map(Binding::label).unwrap_or_default()
+                    ));
+                }
+            }
+            Err(err) => self.notices.error(err.to_string()),
         }
     }
 
@@ -235,6 +351,16 @@ impl TeleprompterApp {
             EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
             EditorAction::SetAppearance(appearance) => self.appearance = appearance,
             EditorAction::SetMouse(mouse) => self.mouse = mouse,
+            EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
+            EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
+            EditorAction::SetPrompterVisible(visible) => self.prompter_visible = visible,
+            EditorAction::AllowPermission => {
+                if let Some(PendingChoice::HotkeyPermission { action, binding }) =
+                    self.pending.take()
+                {
+                    self.set_hotkey(action, Some(binding));
+                }
+            }
             EditorAction::SaveThenContinue => self.resolve_unsaved(true),
             EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
             EditorAction::OpenLossy => self.open_lossy(),
@@ -444,6 +570,8 @@ impl eframe::App for TeleprompterApp {
             reading: &self.reading,
             appearance: &self.appearance,
             mouse: self.mouse,
+            hotkeys: &self.hotkeys,
+            prompter_visible: self.prompter_visible,
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
         };
@@ -456,6 +584,7 @@ impl eframe::App for TeleprompterApp {
             document: &self.document,
             reading: &self.reading,
             appearance: &self.appearance,
+            visible: self.prompter_visible,
         };
         let prompter = self.prompter_window.show(&ctx, view);
         self.apply_layout(prompter.end_offset, prompter.anchors);
@@ -465,6 +594,7 @@ impl eframe::App for TeleprompterApp {
 
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
         self.exclusion.ensure(&ctx, prompter::viewport_id());
+        self.run_hotkeys();
         self.handle_close_request(&ctx);
         self.persist_now_and_then(Instant::now());
         if self.reading.is_animating() {
