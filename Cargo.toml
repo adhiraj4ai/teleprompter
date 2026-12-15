@@ -1,0 +1,15 @@
+[package]
+name = "teleprompter"
+version = "0.1.0"
+edition = "2024"
+description = "A teleprompter that stays out of your screen share."
+license-file = "LICENSE"
+publish = false
+
+[dependencies]
+eframe = "0.38"
+rfd = "0.15"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

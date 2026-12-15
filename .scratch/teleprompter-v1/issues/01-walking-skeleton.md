@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `cargo run` opens the editor window and the Prompter window
 - [ ] File > Open loads a UTF-8 `.txt` file. A read failure shows a visible notice instead of panicking
