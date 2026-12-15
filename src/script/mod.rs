@@ -14,6 +14,7 @@ pub use encoding::TextEncoding;
 pub use error::ScriptError;
 pub use format::ScriptFormat;
 pub use model::{
-    Block, Cell, ImageSource, ListMarker, Span, SpanStyle, section_starts, section_title,
+    Block, Cell, ImageSource, ListMarker, SectionTopic, Span, SpanStyle, section_starts,
+    section_title, section_topics,
 };
 pub use parse::parse;

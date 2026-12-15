@@ -997,3 +997,38 @@ fn a_refused_permission_explains_where_to_allow_it() {
 
     assert!(notice_texts(&app)[0].contains("Screen Recording"));
 }
+
+// The control bar: scrub, speed slider and Section picker.
+
+#[test]
+fn the_scrub_bar_moves_to_a_share_of_the_script() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle(EditorAction::Seek(0.5));
+
+    assert_eq!(app.reading().offset(), 300.0);
+}
+
+#[test]
+fn the_speed_slider_sets_a_level_within_limits() {
+    let mut app = app(FakeDialogs::default());
+
+    app.handle(EditorAction::SetSpeed(12));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(12));
+    app.handle(EditorAction::SetSpeed(99));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(SpeedLevel::MAX));
+    assert_eq!(app.settings().speed, SpeedLevel::new(SpeedLevel::MAX));
+}
+
+#[test]
+fn the_section_picker_lists_sections_and_goes_to_one() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert_eq!(app.section_titles(), vec!["Demo", "Q&A"]);
+
+    app.handle(EditorAction::GoToSection(1));
+    assert_eq!(app.reading().offset(), 300.0);
+
+    // A Section the layout doesn't know about is ignored.
+    app.handle(EditorAction::GoToSection(7));
+    assert_eq!(app.reading().offset(), 300.0);
+}

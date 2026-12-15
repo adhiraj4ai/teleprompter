@@ -160,6 +160,31 @@ impl Reading {
         }
     }
 
+    /// How far through the Script the Reading line is, from 0.0 to 1.0.
+    pub fn progress(&self, end_offset: f32) -> f32 {
+        if end_offset <= 0.0 {
+            return 0.0;
+        }
+        (self.offset / end_offset).clamp(0.0, 1.0)
+    }
+
+    /// Moves to `fraction` of the way through the Script, as a scrub bar does.
+    pub fn seek_fraction(&mut self, fraction: f32, end_offset: f32) {
+        if fraction.is_finite() {
+            self.seek(fraction.clamp(0.0, 1.0) * end_offset.max(0.0), end_offset);
+        }
+    }
+
+    /// Seconds left until the last line reaches the Reading line at the chosen speed
+    /// (ignoring the Countdown and any easing).
+    pub fn remaining_seconds(&self, end_offset: f32, font_size: f32) -> f32 {
+        let px_per_sec = self.speed.px_per_sec(font_size);
+        if px_per_sec <= 0.0 {
+            return 0.0;
+        }
+        (end_offset - self.offset).max(0.0) / px_per_sec
+    }
+
     /// Advances time by `dt` seconds.
     pub fn tick(&mut self, dt: f32, font_size: f32, end_offset: f32) {
         let dt = dt.max(0.0);
@@ -416,5 +441,35 @@ mod tests {
         reading.scroll_by(120.0, true, END);
         assert!(matches!(reading.phase(), Phase::Countdown { .. }));
         assert_eq!(reading.offset(), 0.0);
+    }
+
+    #[test]
+    fn progress_is_the_share_of_the_script_passed() {
+        let mut reading = Reading::default();
+        assert_eq!(reading.progress(0.0), 0.0);
+        reading.seek(2_500.0, END);
+        assert_eq!(reading.progress(END), 0.25);
+    }
+
+    #[test]
+    fn scrubbing_seeks_to_a_fraction_of_the_script() {
+        let mut reading = Reading::default();
+        reading.seek_fraction(0.5, END);
+        assert_eq!(reading.offset(), 5_000.0);
+        reading.seek_fraction(3.0, END);
+        assert_eq!(reading.offset(), END);
+        reading.seek_fraction(f32::NAN, END);
+        assert_eq!(reading.offset(), END);
+    }
+
+    #[test]
+    fn remaining_time_follows_speed_and_position() {
+        let mut reading = Reading::default();
+        // Level 5 at 40 pt is 16 px/s.
+        assert_eq!(reading.remaining_seconds(1_600.0, FONT), 100.0);
+        reading.seek(800.0, 1_600.0);
+        assert_eq!(reading.remaining_seconds(1_600.0, FONT), 50.0);
+        reading.set_speed(SpeedLevel::new(10));
+        assert_eq!(reading.remaining_seconds(1_600.0, FONT), 25.0);
     }
 }

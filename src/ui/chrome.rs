@@ -1,0 +1,134 @@
+//! Rules for the window's chrome (title bar, control bar and pop-ups), kept free of egui
+//! so they can be tested: when the controls fade and which control groups fit.
+
+/// While a Reading plays, the controls fade this long after the presenter last moved
+/// the mouse or pressed a key.
+pub const FADE_AFTER_SECS: f64 = 2.0;
+
+/// Which pop-up windows are open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Popups {
+    /// The Script editor pop-up window.
+    pub script: bool,
+    /// The Settings pop-up window.
+    pub settings: bool,
+}
+
+impl Popups {
+    pub fn any_open(self) -> bool {
+        self.script || self.settings
+    }
+}
+
+/// Decides whether the title bar and control bar are showing.
+///
+/// They always show while the Script isn't moving or a pop-up is open. During a Reading
+/// they fade once the presenter has left the mouse and keyboard alone for a moment, so
+/// the whole window is the Script, like a video player going full-screen.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChromeFade {
+    last_activity: f64,
+}
+
+impl ChromeFade {
+    /// The presenter moved the mouse over the window, clicked or typed at `now` (seconds).
+    pub fn note_activity(&mut self, now: f64) {
+        self.last_activity = now;
+    }
+
+    pub fn visible(&self, now: f64, playing: bool, popups: Popups) -> bool {
+        !playing || popups.any_open() || now - self.last_activity < FADE_AFTER_SECS
+    }
+
+    /// Seconds until the controls fade, if they are waiting to, so the UI can wake then.
+    pub fn fades_in(&self, now: f64, playing: bool, popups: Popups) -> Option<f64> {
+        let left = FADE_AFTER_SECS - (now - self.last_activity);
+        (playing && !popups.any_open() && left > 0.0).then_some(left)
+    }
+}
+
+/// Which optional groups of the control bar fit at a given width. Play, Section jumps,
+/// speed and the scrub bar always show; the rest drops out as the window narrows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlGroups {
+    /// Back / forward a paragraph.
+    pub paragraphs: bool,
+    /// Transparency and font size.
+    pub look: bool,
+}
+
+impl ControlGroups {
+    pub fn for_width(width: f32) -> Self {
+        Self {
+            paragraphs: width >= 540.0,
+            look: width >= 760.0,
+        }
+    }
+}
+
+/// Seconds as "m:ss", or "h:mm:ss" past an hour.
+pub fn format_duration(seconds: f32) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: Popups = Popups {
+        script: false,
+        settings: false,
+    };
+    const SCRIPT: Popups = Popups {
+        script: true,
+        settings: false,
+    };
+
+    #[test]
+    fn controls_stay_while_not_playing() {
+        let fade = ChromeFade::default();
+        assert!(fade.visible(100.0, false, NONE));
+        assert_eq!(fade.fades_in(100.0, false, NONE), None);
+    }
+
+    #[test]
+    fn controls_fade_a_while_after_the_last_activity_during_a_reading() {
+        let mut fade = ChromeFade::default();
+        fade.note_activity(10.0);
+        assert!(fade.visible(11.0, true, NONE));
+        assert_eq!(fade.fades_in(11.5, true, NONE), Some(0.5));
+        assert!(!fade.visible(12.5, true, NONE));
+        assert_eq!(fade.fades_in(12.5, true, NONE), None);
+    }
+
+    #[test]
+    fn an_open_popup_keeps_the_controls() {
+        let fade = ChromeFade::default();
+        assert!(fade.visible(100.0, true, SCRIPT));
+        assert_eq!(fade.fades_in(100.0, true, SCRIPT), None);
+    }
+
+    #[test]
+    fn narrow_windows_drop_the_optional_controls_first() {
+        let narrow = ControlGroups::for_width(500.0);
+        assert!(!narrow.paragraphs && !narrow.look);
+        let middle = ControlGroups::for_width(680.0);
+        assert!(middle.paragraphs && !middle.look);
+        let wide = ControlGroups::for_width(800.0);
+        assert!(wide.paragraphs && wide.look);
+    }
+
+    #[test]
+    fn durations_read_like_a_media_player() {
+        assert_eq!(format_duration(0.0), "0:00");
+        assert_eq!(format_duration(65.4), "1:05");
+        assert_eq!(format_duration(3725.0), "1:02:05");
+        assert_eq!(format_duration(-3.0), "0:00");
+    }
+}

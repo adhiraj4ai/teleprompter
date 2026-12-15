@@ -90,6 +90,13 @@ impl Block {
     }
 }
 
+/// A heading that starts a Section, with its display title and markdown heading level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionTopic {
+    pub title: String,
+    pub level: u8,
+}
+
 /// The heading text of Section `index` (counted from 0), if there is one.
 pub fn section_title(blocks: &[Block], index: usize) -> Option<String> {
     let block = blocks.iter().filter(|b| b.is_section_start()).nth(index)?;
@@ -97,6 +104,27 @@ pub fn section_title(blocks: &[Block], index: usize) -> Option<String> {
         Block::Heading { spans, .. } => Some(spans.iter().map(|s| s.text.as_str()).collect()),
         _ => None,
     }
+}
+
+/// All Sections in order, each with its title (falling back to "Section N") and heading level.
+pub fn section_topics(blocks: &[Block]) -> Vec<SectionTopic> {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Heading { level, spans } => Some((*level, spans)),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(index, (level, spans))| {
+            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+            let title = if text.trim().is_empty() {
+                format!("Section {}", index + 1)
+            } else {
+                text
+            };
+            SectionTopic { title, level }
+        })
+        .collect()
 }
 
 /// Indices of the top-level blocks that start a Section.
@@ -131,5 +159,37 @@ mod tests {
         assert_eq!(section_title(&blocks, 0).as_deref(), Some("Demo"));
         assert_eq!(section_title(&blocks, 1).as_deref(), Some("Q&A"));
         assert_eq!(section_title(&blocks, 2), None);
+    }
+
+    #[test]
+    fn section_topics_keep_heading_levels_and_fallback_titles() {
+        let blocks = vec![
+            Block::Heading {
+                level: 1,
+                spans: vec![Span::new("Title", SpanStyle::default())],
+            },
+            heading("Topic A"),
+            Block::Heading {
+                level: 3,
+                spans: vec![Span::new("   ", SpanStyle::default())],
+            },
+        ];
+        assert_eq!(
+            section_topics(&blocks),
+            vec![
+                SectionTopic {
+                    title: "Title".into(),
+                    level: 1
+                },
+                SectionTopic {
+                    title: "Topic A".into(),
+                    level: 2
+                },
+                SectionTopic {
+                    title: "Section 3".into(),
+                    level: 3
+                },
+            ]
+        );
     }
 }
