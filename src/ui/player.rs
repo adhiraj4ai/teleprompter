@@ -143,6 +143,10 @@ pub struct Player {
     started: bool,
     /// A text field in any of the windows had the keyboard last frame.
     typing: bool,
+    /// The focus hotkey was pressed: flash the window's outline on the next frame.
+    flash_requested: bool,
+    /// When the focus flash started, in egui time.
+    flash_started: Option<f64>,
 }
 
 impl Player {
@@ -168,6 +172,11 @@ impl Player {
 
     pub fn popups(&self) -> Popups {
         self.popups
+    }
+
+    /// Briefly outlines the window in orange, to show the focus hotkey worked.
+    pub fn flash_focus(&mut self) {
+        self.flash_requested = true;
     }
 
     pub fn topics_shown(&self) -> bool {
@@ -261,6 +270,7 @@ impl Player {
                     egui::Color32::from_rgba_unmultiplied(r, g, b, a),
                 );
 
+                self.paint_focus_flash(ui, rect);
                 let show_topics = self.show_topics && rect.width() >= 520.0;
                 let topics_width = if show_topics {
                     (rect.width() * 0.23).clamp(175.0, 225.0)
@@ -460,6 +470,29 @@ impl Player {
             self.settings_place.closed();
             self.settings_always_on_top = None;
         }
+    }
+
+    /// An orange outline that fades out after the focus hotkey.
+    fn paint_focus_flash(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let now = ui.input(|i| i.time);
+        if std::mem::take(&mut self.flash_requested) {
+            self.flash_started = Some(now);
+        }
+        let Some(started) = self.flash_started else {
+            return;
+        };
+        let strength = focus_flash_strength(now - started);
+        if strength <= 0.0 {
+            self.flash_started = None;
+            return;
+        }
+        ui.painter().rect_stroke(
+            rect.shrink(1.5),
+            10.0,
+            egui::Stroke::new(3.0, theme::ACCENT.gamma_multiply(strength)),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().request_repaint();
     }
 
     /// Menu, topics toggle, name, share status and pop-up toggles; dragging moves the window.
@@ -1244,6 +1277,17 @@ fn popup_title_bar(ui: &mut egui::Ui, title: &str) {
         });
 }
 
+/// How long the focus outline lasts, in seconds.
+const FOCUS_FLASH_SECONDS: f64 = 0.9;
+
+/// How strong the focus outline is `elapsed` seconds in: full at first, gone at the end.
+fn focus_flash_strength(elapsed: f64) -> f32 {
+    if elapsed < 0.0 {
+        return 0.0;
+    }
+    (1.0 - elapsed / FOCUS_FLASH_SECONDS).clamp(0.0, 1.0) as f32
+}
+
 fn minimise(ctx: &egui::Context) {
     ctx.send_viewport_cmd_to(
         egui::ViewportId::ROOT,
@@ -1442,6 +1486,14 @@ mod tests {
         assert_eq!(builder.title_shown, Some(false));
         assert_eq!(theme::POPUP_TITLE_FILL.a(), 255);
         assert_eq!(theme::POPUP_FILL.a(), 255);
+    }
+
+    #[test]
+    fn the_focus_outline_fades_out() {
+        assert_eq!(focus_flash_strength(0.0), 1.0);
+        assert!(focus_flash_strength(0.45) > 0.4 && focus_flash_strength(0.45) < 0.6);
+        assert_eq!(focus_flash_strength(FOCUS_FLASH_SECONDS), 0.0);
+        assert_eq!(focus_flash_strength(5.0), 0.0);
     }
 
     #[test]

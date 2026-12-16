@@ -530,4 +530,19 @@ faster = \"Ctrl+Banana\"
         );
         assert_eq!(old.layout, WindowLayout::default());
     }
+
+    #[test]
+    fn an_older_settings_file_without_the_focus_hotkey_gets_its_default() {
+        let file: SettingsFile = toml::from_str(
+            "[hotkeys]
+play_pause = \"Ctrl+Alt+Space\"
+",
+        )
+        .expect("an older file still parses");
+        let hotkeys = Settings::from(file).hotkeys;
+        assert_eq!(
+            hotkeys.get(HotkeyAction::Focus),
+            Some(HotkeyAction::Focus.default_binding())
+        );
+    }
 }

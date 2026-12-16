@@ -1073,3 +1073,20 @@ fn menu_bar_speed_items_act_like_the_keys() {
 
     assert_eq!(app.reading().speed().get(), before + 1);
 }
+
+#[test]
+fn the_focus_hotkey_shows_the_prompter_and_keeps_click_through() {
+    let mut app = app(FakeDialogs::default());
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.hotkey(HotkeyAction::TogglePrompter);
+    assert!(app.appearance().click_through);
+
+    app.hotkey(HotkeyAction::Focus);
+
+    assert!(app.focus_pending());
+    assert!(app.prompter_visible());
+    assert!(
+        app.appearance().click_through,
+        "click-through is left alone"
+    );
+}

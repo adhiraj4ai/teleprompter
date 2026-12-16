@@ -31,6 +31,9 @@ use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
 const MAX_FRAME_SECONDS: f32 = 0.1;
 
+/// How many frames the focus hotkey keeps asking the OS to bring the window forward.
+const FOCUS_FRAMES: u8 = 3;
+
 /// Changed settings are written at most this often while the app runs, and always on exit.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -146,6 +149,8 @@ pub struct TeleprompterApp {
     last_save: Option<Instant>,
     /// The macOS menu bar, once it's set up. Tests and other platforms run without it.
     menu: Option<NativeMenu>,
+    /// Frames left in which to keep bringing the window forward.
+    focus_frames: u8,
 }
 
 impl TeleprompterApp {
@@ -195,6 +200,7 @@ impl TeleprompterApp {
             saved_settings: settings,
             last_save: None,
             menu: None,
+            focus_frames: 0,
         }
     }
 
@@ -300,8 +306,40 @@ impl TeleprompterApp {
                 self.prompter_visible = !self.prompter_visible;
                 return;
             }
+            HotkeyAction::Focus => {
+                self.request_focus();
+                return;
+            }
         };
         self.reading.apply(command, &self.anchors, self.end_offset);
+    }
+
+    /// Brings the Prompter to the front with the keyboard, showing it if it was hidden.
+    /// Click-through stays as it was: it only lets the mouse through, so keys still work.
+    pub fn request_focus(&mut self) {
+        self.prompter_visible = true;
+        self.focus_frames = FOCUS_FRAMES;
+        self.player.flash_focus();
+    }
+
+    /// Whether the window is still being brought forward.
+    pub fn focus_pending(&self) -> bool {
+        self.focus_frames > 0
+    }
+
+    /// Sends the window commands that bring it forward. Repeated for a few frames,
+    /// because a minimised window has to be restored before it can take focus.
+    fn bring_forward(&mut self, ctx: &egui::Context) {
+        if self.focus_frames == 0 {
+            return;
+        }
+        self.focus_frames -= 1;
+        let root = egui::ViewportId::ROOT;
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Visible(true));
+        // On macOS this also activates the app, taking focus from whichever app had it.
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Focus);
+        ctx.request_repaint();
     }
 
     /// Rebinds `action`, first explaining a permission the binding needs.
@@ -693,6 +731,7 @@ impl TeleprompterApp {
                 appearance.always_on_top = !appearance.always_on_top;
                 self.handle(EditorAction::SetAppearance(appearance));
             }
+            MenuCommand::Focus => self.request_focus(),
             other => self.player.menu_command(ctx, other),
         }
     }
@@ -763,6 +802,7 @@ impl eframe::App for TeleprompterApp {
             self.exclusion.forget(player::settings_viewport_id());
         }
         self.run_hotkeys();
+        self.bring_forward(&ctx);
         self.poll_share_test();
         if self.share_test.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));

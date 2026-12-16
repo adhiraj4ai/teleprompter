@@ -36,6 +36,7 @@ pub enum MenuCommand {
     Minimise,
     Script,
     ShareTips,
+    Focus,
 }
 
 /// Items macOS provides itself, with their standard titles and shortcuts.
@@ -222,6 +223,7 @@ pub fn menus() -> Vec<MenuSpec> {
             role: Role::Window,
             entries: vec![
                 with_key("Minimize", C::Minimise, keys::MINIMISE),
+                command("Focus Teleprompter", C::Focus),
                 Separator,
                 with_key("Script", C::Script, keys::SCRIPT),
                 command("Settings", C::Settings),
@@ -265,7 +267,8 @@ pub fn editor_action(command: MenuCommand, recent: &[std::path::PathBuf]) -> Opt
         | C::Mirror
         | C::AlwaysOnTop
         | C::Minimise
-        | C::Script => return None,
+        | C::Script
+        | C::Focus => return None,
     })
 }
 

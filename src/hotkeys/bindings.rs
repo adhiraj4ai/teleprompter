@@ -14,10 +14,12 @@ pub enum HotkeyAction {
     NextSection,
     ToggleClickThrough,
     TogglePrompter,
+    /// Brings the Prompter to the front with the keyboard, from any app.
+    Focus,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::PlayPause,
         Self::Faster,
         Self::Slower,
@@ -27,6 +29,7 @@ impl HotkeyAction {
         Self::NextSection,
         Self::ToggleClickThrough,
         Self::TogglePrompter,
+        Self::Focus,
     ];
 
     pub fn label(self) -> &'static str {
@@ -40,6 +43,7 @@ impl HotkeyAction {
             Self::NextSection => "Next Section",
             Self::ToggleClickThrough => "Click-through on/off",
             Self::TogglePrompter => "Show/hide Prompter",
+            Self::Focus => "Focus Teleprompter",
         }
     }
 
@@ -55,6 +59,7 @@ impl HotkeyAction {
             Self::NextSection => "next_section",
             Self::ToggleClickThrough => "toggle_click_through",
             Self::TogglePrompter => "toggle_prompter",
+            Self::Focus => "focus",
         }
     }
 
@@ -69,6 +74,7 @@ impl HotkeyAction {
             Self::NextSection => Key::PageDown,
             Self::ToggleClickThrough => Key::C,
             Self::TogglePrompter => Key::H,
+            Self::Focus => Key::F,
         }
     }
 
@@ -242,11 +248,21 @@ mod tests {
             (HotkeyAction::NextSection, Key::PageDown),
             (HotkeyAction::ToggleClickThrough, Key::C),
             (HotkeyAction::TogglePrompter, Key::H),
+            (HotkeyAction::Focus, Key::F),
         ];
         for (action, key) in expected {
             assert_eq!(defaults.get(action), ctrl_alt(key), "{action:?}");
         }
         assert!(defaults.problems().is_empty());
+    }
+
+    #[test]
+    fn no_two_defaults_share_a_key() {
+        let keys: std::collections::HashSet<_> = HotkeyAction::ALL
+            .iter()
+            .map(|action| action.default_binding())
+            .collect();
+        assert_eq!(keys.len(), HotkeyAction::ALL.len());
     }
 
     #[test]

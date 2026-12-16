@@ -180,7 +180,8 @@ fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>
         egui::RichText::new(
             "Keys while the Prompter has focus: Space plays or pauses, ←/→ move a \
              paragraph, ⇧←/⇧→ a topic, Home goes to the top, ↑/↓ change speed, \
-             ⌘+/⌘− change the font size.",
+             ⌘+/⌘− change the font size. From any app, the Focus Teleprompter \
+             hotkey (⌃⌥F unless changed under Hotkeys) brings it to the front.",
         )
         .weak(),
     );
