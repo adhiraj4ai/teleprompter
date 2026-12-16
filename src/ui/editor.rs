@@ -35,6 +35,8 @@ pub enum EditorAction {
     /// Pick a Scroll speed level directly.
     SetSpeed(u8),
     SetCountdown(bool),
+    /// Pause when the presenter clicks into another app.
+    SetPauseOnBlur(bool),
     Jump(Jump),
     /// Scrub to this fraction (0.0 to 1.0) of the Script.
     Seek(f32),

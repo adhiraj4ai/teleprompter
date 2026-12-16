@@ -25,6 +25,8 @@ pub struct Settings {
     pub speed: SpeedLevel,
     /// Count 3-2-1 before scrolling starts.
     pub countdown: bool,
+    /// Pause the Reading when the presenter clicks into another app.
+    pub pause_on_blur: bool,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -36,6 +38,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             speed: SpeedLevel::default(),
             countdown: true,
+            pause_on_blur: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
         }

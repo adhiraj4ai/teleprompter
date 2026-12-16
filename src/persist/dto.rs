@@ -40,6 +40,7 @@ struct PrompterSection {
 struct ReadingSection {
     speed: u8,
     countdown: bool,
+    pause_on_blur: bool,
 }
 
 /// `action = "Ctrl+Alt+Space"`, with `""` for no hotkey. Actions left out keep their
@@ -244,6 +245,7 @@ impl From<&Settings> for SettingsFile {
             reading: ReadingSection {
                 speed: settings.speed.get(),
                 countdown: settings.countdown,
+                pause_on_blur: settings.pause_on_blur,
             },
             mouse: settings.mouse.into(),
             hotkeys: HotkeysSection(settings.hotkeys.clone()),
@@ -269,6 +271,7 @@ impl From<SettingsFile> for Settings {
             appearance,
             speed: SpeedLevel::new(file.reading.speed),
             countdown: file.reading.countdown,
+            pause_on_blur: file.reading.pause_on_blur,
             mouse: file.mouse.into(),
             hotkeys: file.hotkeys.0,
         }
@@ -544,5 +547,30 @@ play_pause = \"Ctrl+Alt+Space\"
             hotkeys.get(HotkeyAction::Focus),
             Some(HotkeyAction::Focus.default_binding())
         );
+    }
+
+    #[test]
+    fn an_older_settings_file_pauses_on_outside_clicks_by_default() {
+        let file: SettingsFile = toml::from_str(
+            "[reading]
+speed = 4
+countdown = false
+",
+        )
+        .expect("an older file still parses");
+        let settings = Settings::from(file);
+        assert!(settings.pause_on_blur);
+        assert!(!settings.countdown);
+    }
+
+    #[test]
+    fn turning_off_pause_on_outside_clicks_is_remembered() {
+        let settings = Settings {
+            pause_on_blur: false,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert!(!Settings::from(back).pause_on_blur);
     }
 }

@@ -34,6 +34,54 @@ const MAX_FRAME_SECONDS: f32 = 0.1;
 /// How many frames the focus hotkey keeps asking the OS to bring the window forward.
 const FOCUS_FRAMES: u8 = 3;
 
+/// How long all the app's windows must be without focus before the Reading pauses.
+/// Moving between the app's own windows passes through a moment with none focused.
+const BLUR_GRACE_SECONDS: f64 = 0.25;
+
+/// Tracks a stretch of time in which none of the app's windows has focus.
+#[derive(Debug, Default)]
+struct BlurWatch {
+    since: Option<f64>,
+    /// This stretch has already paused the Reading, so playing on isn't undone.
+    handled: bool,
+}
+
+impl BlurWatch {
+    /// Updates the stretch and returns when it started, if one is under way.
+    fn update(&mut self, app_focused: bool, now: f64) -> Option<f64> {
+        if app_focused {
+            self.since = None;
+            self.handled = false;
+        } else if self.since.is_none() {
+            self.since = Some(now);
+        }
+        self.since
+    }
+}
+
+/// Everything the pause-on-outside-click rule looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoPause {
+    pub app_focused: bool,
+    pub unfocused_for: f64,
+    pub already_handled: bool,
+    pub playing: bool,
+    pub click_through: bool,
+    pub enabled: bool,
+}
+
+/// Pause when the setting is on, the Script is moving, click-through is off (it's
+/// meant for clicking behind the window) and focus has been in another app for a
+/// moment. Only once per trip away, so playing on from a hotkey isn't undone.
+pub fn should_auto_pause(state: AutoPause) -> bool {
+    state.enabled
+        && state.playing
+        && !state.click_through
+        && !state.app_focused
+        && !state.already_handled
+        && state.unfocused_for >= BLUR_GRACE_SECONDS
+}
+
 /// Changed settings are written at most this often while the app runs, and always on exit.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -151,6 +199,10 @@ pub struct TeleprompterApp {
     menu: Option<NativeMenu>,
     /// Frames left in which to keep bringing the window forward.
     focus_frames: u8,
+    /// Pause when the presenter clicks into another app.
+    pause_on_blur: bool,
+    /// Whether, and since when, none of the app's windows has had focus.
+    blur: BlurWatch,
 }
 
 impl TeleprompterApp {
@@ -176,6 +228,7 @@ impl TeleprompterApp {
             document: ScriptDocument::new_untitled(),
             edit_buffer: String::new(),
             reading: Reading::new(launch.speed, launch.countdown),
+            pause_on_blur: launch.pause_on_blur,
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
@@ -201,6 +254,7 @@ impl TeleprompterApp {
             last_save: None,
             menu: None,
             focus_frames: 0,
+            blur: BlurWatch::default(),
         }
     }
 
@@ -214,6 +268,7 @@ impl TeleprompterApp {
             appearance: self.appearance.clone(),
             speed: self.reading.speed(),
             countdown: self.reading.countdown_enabled(),
+            pause_on_blur: self.pause_on_blur,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
         }
@@ -480,6 +535,7 @@ impl TeleprompterApp {
                 }
             }
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
+            EditorAction::SetPauseOnBlur(enabled) => self.pause_on_blur = enabled,
             EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
             EditorAction::FontLarger => {
                 self.appearance.font_size = self.appearance.font_size.larger()
@@ -691,6 +747,40 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// Pauses the Reading once the presenter has clicked into another app.
+    fn watch_focus(&mut self, ctx: &egui::Context) {
+        let focused = |id| ctx.input_for(id, |i| i.viewport().focused) == Some(true);
+        let popups = self.player.popups();
+        let app_focused = focused(egui::ViewportId::ROOT)
+            || (popups.script && focused(player::script_viewport_id()))
+            || (popups.settings && focused(player::settings_viewport_id()));
+        let now = ctx.input(|i| i.time);
+        self.on_focus(app_focused, now);
+        if !app_focused && self.reading.is_animating() && !self.blur.handled {
+            ctx.request_repaint_after(Duration::from_secs_f64(BLUR_GRACE_SECONDS));
+        }
+    }
+
+    /// Notes whether any of the app's windows has focus at `now` (seconds), pausing the
+    /// Reading the first time it's been away long enough.
+    pub fn on_focus(&mut self, app_focused: bool, now: f64) {
+        let since = self.blur.update(app_focused, now);
+        let pause = should_auto_pause(AutoPause {
+            app_focused,
+            unfocused_for: since.map_or(0.0, |since| now - since),
+            already_handled: self.blur.handled,
+            playing: self.reading.is_animating(),
+            click_through: self.appearance.click_through,
+            enabled: self.pause_on_blur,
+        });
+        if pause {
+            self.blur.handled = true;
+            self.reading.pause();
+            self.notices
+                .info("Paused: you clicked outside. Press Space or Play to go on.");
+        }
+    }
+
     /// Carries out what was picked in the menu bar, then updates its checkmarks.
     fn run_menu_bar(&mut self, ctx: &egui::Context) {
         let Some(menu) = self.menu.as_mut() else {
@@ -763,6 +853,7 @@ impl eframe::App for TeleprompterApp {
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
+            pause_on_blur: self.pause_on_blur,
             visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,
@@ -801,6 +892,7 @@ impl eframe::App for TeleprompterApp {
         } else {
             self.exclusion.forget(player::settings_viewport_id());
         }
+        self.watch_focus(&ctx);
         self.run_hotkeys();
         self.bring_forward(&ctx);
         self.poll_share_test();

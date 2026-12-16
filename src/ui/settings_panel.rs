@@ -46,6 +46,7 @@ impl SettingsTab {
 
 pub struct SettingsView<'a> {
     pub reading: &'a Reading,
+    pub pause_on_blur: bool,
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
@@ -72,7 +73,7 @@ pub fn popup(
         .auto_shrink([false, false])
         .show(ui, |ui| match tab {
             SettingsTab::Look => look(ui, view.appearance, view.hotkeys, actions),
-            SettingsTab::Reading => reading(ui, view.reading, actions),
+            SettingsTab::Reading => reading(ui, view.reading, view.pause_on_blur, actions),
             SettingsTab::Mouse => mouse(ui, view.mouse, actions),
             SettingsTab::Hotkeys => super::hotkeys::controls(ui, view.hotkeys, actions),
             SettingsTab::Share => share(ui, view.share, actions),
@@ -147,7 +148,12 @@ fn look(
     }
 }
 
-fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
+fn reading(
+    ui: &mut egui::Ui,
+    reading: &Reading,
+    pause_on_blur: bool,
+    actions: &mut Vec<EditorAction>,
+) {
     egui::Grid::new("reading")
         .num_columns(2)
         .spacing([12.0, 10.0])
@@ -174,6 +180,16 @@ fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>
         .changed()
     {
         actions.push(EditorAction::SetCountdown(countdown));
+    }
+    let mut pause = pause_on_blur;
+    let switch = ui
+        .add(Switch::new(&mut pause, "Pause when I click outside"))
+        .on_hover_text(
+            "Clicking into another app pauses the Script. Press Space or Play to go on. \
+             Not while click-through is on.",
+        );
+    if switch.changed() {
+        actions.push(EditorAction::SetPauseOnBlur(pause));
     }
     ui.add_space(8.0);
     ui.label(
