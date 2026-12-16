@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod hotkeys;
 pub mod icons;
 pub mod layout;
+pub mod menu;
 pub mod notices;
 pub mod player;
 pub mod prompter;

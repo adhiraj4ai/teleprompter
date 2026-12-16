@@ -10,6 +10,7 @@ use crate::reading::{Jump, SpeedLevel};
 
 use super::icons::Icon;
 use super::layout::{ScriptLayout, TextStyle};
+use super::menu::{self, MenuItem, keys};
 use super::widgets::IconButton;
 use super::{fonts, prompter, theme};
 use crate::script::{
@@ -185,10 +186,7 @@ pub fn script_popup(
                     preview = !preview;
                 }
             });
-        let shortcut = egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::P,
-        );
+        let shortcut = keys::PREVIEW;
         if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
             preview = !preview;
         }
@@ -343,7 +341,7 @@ fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorA
                 .label("Recent")
                 .enabled(!recent.is_empty()),
         );
-        egui::Popup::menu(&recent_button).show(|ui| recent_menu(ui, recent, actions));
+        menu::popup(&recent_button).show(|ui| recent_menu(ui, recent, actions));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let save_as = IconButton::new(Icon::Save, "Save to a new file (⇧⌘S)").label("Save As…");
@@ -365,37 +363,53 @@ pub fn main_menu(
     share: ShareView,
     actions: &mut Vec<EditorAction>,
 ) {
-    for (label, action) in [("New", EditorAction::New), ("Open…", EditorAction::Open)] {
-        if ui.button(label).clicked() {
+    let mut add = |ui: &mut egui::Ui, row: MenuItem<'_>, action: EditorAction| {
+        if menu::item(ui, row).clicked() {
             actions.push(action);
         }
-    }
-    ui.add_enabled_ui(!recent.is_empty(), |ui| {
-        ui.menu_button("Open Recent", |ui| recent_menu(ui, recent, actions));
+    };
+    add(
+        ui,
+        MenuItem::new("New").shortcut(keys::NEW),
+        EditorAction::New,
+    );
+    add(
+        ui,
+        MenuItem::new("Open…").shortcut(keys::OPEN),
+        EditorAction::Open,
+    );
+    let mut recent_actions = Vec::new();
+    menu::submenu(ui, "Open Recent", !recent.is_empty(), |ui| {
+        recent_menu(ui, recent, &mut recent_actions);
     });
-    ui.separator();
-    for (label, action) in [
-        ("Save", EditorAction::Save),
-        ("Save As…", EditorAction::SaveAs),
-    ] {
-        if ui.button(label).clicked() {
-            actions.push(action);
-        }
-    }
-    ui.separator();
-    if ui.button("Screen-share tips").clicked() {
-        actions.push(EditorAction::ShowShareTip);
-    }
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Save").shortcut(keys::SAVE),
+        EditorAction::Save,
+    );
+    add(
+        ui,
+        MenuItem::new("Save As…").shortcut(keys::SAVE_AS),
+        EditorAction::SaveAs,
+    );
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Screen-Share Tips"),
+        EditorAction::ShowShareTip,
+    );
     if share.test_available {
-        let test = ui.add_enabled(!share.test_running, egui::Button::new("Test my share"));
-        if test.clicked() {
-            actions.push(EditorAction::TestShare);
-        }
+        let row = MenuItem::new("Test My Share").enabled(!share.test_running);
+        add(ui, row, EditorAction::TestShare);
     }
-    ui.separator();
-    if ui.button("Quit").clicked() {
-        actions.push(EditorAction::Quit);
-    }
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Quit Teleprompter").shortcut(keys::QUIT),
+        EditorAction::Quit,
+    );
+    actions.extend(recent_actions);
 }
 
 fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
@@ -404,40 +418,24 @@ fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAc
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let button = ui.button(name).on_hover_text(path.display().to_string());
-        if button.clicked() {
+        let row = menu::item(ui, MenuItem::new(&name)).on_hover_text(path.display().to_string());
+        if row.clicked() {
             actions.push(EditorAction::OpenPath(path.clone()));
         }
     }
-    ui.separator();
-    if ui.button("Clear Recent").clicked() {
+    menu::separator(ui);
+    if menu::item(ui, MenuItem::new("Clear Menu")).clicked() {
         actions.push(EditorAction::ClearRecent);
     }
 }
 
 pub fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
-    use egui::{Key, KeyboardShortcut, Modifiers};
     let table = [
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
-            EditorAction::SaveAs,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::S),
-            EditorAction::Save,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::O),
-            EditorAction::Open,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::N),
-            EditorAction::New,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::Q),
-            EditorAction::Quit,
-        ),
+        (keys::SAVE_AS, EditorAction::SaveAs),
+        (keys::SAVE, EditorAction::Save),
+        (keys::OPEN, EditorAction::Open),
+        (keys::NEW, EditorAction::New),
+        (keys::QUIT, EditorAction::Quit),
     ];
     ctx.input_mut(|input| {
         for (shortcut, action) in table {

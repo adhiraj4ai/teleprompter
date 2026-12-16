@@ -306,18 +306,18 @@ impl Player {
 
     /// ⌘E opens Script, ⌘, opens Settings, Escape closes open pop-ups.
     fn popup_shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
+        use egui::Key;
         ctx.input_mut(|input| {
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::E)) {
+            if input.consume_shortcut(&super::menu::keys::SCRIPT) {
                 self.popups.script = !self.popups.script;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma)) {
+            if input.consume_shortcut(&super::menu::keys::SETTINGS) {
                 self.popups.settings = !self.popups.settings;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::T)) {
+            if input.consume_shortcut(&super::menu::keys::TOPICS) {
                 self.show_topics = !self.show_topics;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::M)) {
+            if input.consume_shortcut(&super::menu::keys::MINIMISE) {
                 minimise(ctx);
             }
         });
@@ -491,7 +491,7 @@ impl Player {
             Icon::Menu,
             "Menu: open, save, share tips, quit",
         ));
-        egui::Popup::menu(&menu).show(|ui| {
+        super::menu::popup(&menu).show(|ui| {
             editor::main_menu(ui, view.recent, view.share, &mut out.actions);
         });
         let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")

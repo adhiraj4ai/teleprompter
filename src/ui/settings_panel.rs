@@ -11,6 +11,7 @@ use crate::settings::{
 };
 
 use super::editor::{EditorAction, ShareView};
+use super::menu;
 use super::widgets::{Switch, Tab, ThinSlider};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -120,9 +121,10 @@ fn look(
             ui.label("Position");
             egui::ComboBox::from_id_salt("placement")
                 .selected_text(edited.placement.label())
+                .popup_style(menu::style_modifier())
                 .show_ui(ui, |ui| {
                     for preset in Placement::PRESETS {
-                        ui.selectable_value(&mut edited.placement, preset, preset.label());
+                        menu::choice(ui, &mut edited.placement, preset, preset.label());
                     }
                 });
             ui.end_row();
@@ -265,9 +267,10 @@ fn choice<T: Copy + PartialEq>(
     ui.label(label);
     egui::ComboBox::from_id_salt(label)
         .selected_text(name(*value))
+        .popup_style(menu::style_modifier())
         .show_ui(ui, |ui| {
             for &option in options {
-                ui.selectable_value(value, option, name(option));
+                menu::choice(ui, value, option, name(option));
             }
         });
     ui.end_row();
