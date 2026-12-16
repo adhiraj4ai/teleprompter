@@ -27,6 +27,8 @@ pub struct Settings {
     pub countdown: bool,
     /// Pause the Reading when the presenter clicks into another app.
     pub pause_on_blur: bool,
+    /// Carry on when the presenter comes back, after a pause from clicking outside.
+    pub resume_on_focus: bool,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -39,6 +41,7 @@ impl Default for Settings {
             speed: SpeedLevel::default(),
             countdown: true,
             pause_on_blur: true,
+            resume_on_focus: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
         }

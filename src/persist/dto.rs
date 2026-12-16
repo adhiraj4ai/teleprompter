@@ -41,6 +41,7 @@ struct ReadingSection {
     speed: u8,
     countdown: bool,
     pause_on_blur: bool,
+    resume_on_focus: bool,
 }
 
 /// `action = "Ctrl+Alt+Space"`, with `""` for no hotkey. Actions left out keep their
@@ -246,6 +247,7 @@ impl From<&Settings> for SettingsFile {
                 speed: settings.speed.get(),
                 countdown: settings.countdown,
                 pause_on_blur: settings.pause_on_blur,
+                resume_on_focus: settings.resume_on_focus,
             },
             mouse: settings.mouse.into(),
             hotkeys: HotkeysSection(settings.hotkeys.clone()),
@@ -272,6 +274,7 @@ impl From<SettingsFile> for Settings {
             speed: SpeedLevel::new(file.reading.speed),
             countdown: file.reading.countdown,
             pause_on_blur: file.reading.pause_on_blur,
+            resume_on_focus: file.reading.resume_on_focus,
             mouse: file.mouse.into(),
             hotkeys: file.hotkeys.0,
         }
@@ -560,6 +563,7 @@ countdown = false
         .expect("an older file still parses");
         let settings = Settings::from(file);
         assert!(settings.pause_on_blur);
+        assert!(settings.resume_on_focus);
         assert!(!settings.countdown);
     }
 

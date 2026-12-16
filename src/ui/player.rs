@@ -44,6 +44,7 @@ pub struct PlayerView<'a, Next> {
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
     pub pause_on_blur: bool,
+    pub resume_on_focus: bool,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
@@ -436,6 +437,7 @@ impl Player {
             let settings = SettingsView {
                 reading: view.reading,
                 pause_on_blur: view.pause_on_blur,
+                resume_on_focus: view.resume_on_focus,
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,

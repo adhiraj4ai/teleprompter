@@ -1200,3 +1200,107 @@ fn click_through_keeps_reading_when_focus_moves_away() {
     app.on_focus(false, 1.0);
     assert!(app.reading().is_animating());
 }
+
+fn auto_resume() -> AutoResume {
+    AutoResume {
+        came_back: true,
+        paused_by_blur: true,
+        still_paused: true,
+        enabled: true,
+    }
+}
+
+#[test]
+fn coming_back_after_an_outside_click_pause_carries_on() {
+    assert!(should_auto_resume(auto_resume()));
+    for case in [
+        AutoResume {
+            came_back: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            paused_by_blur: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            still_paused: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            enabled: false,
+            ..auto_resume()
+        },
+    ] {
+        assert!(!should_auto_resume(case), "{case:?}");
+    }
+}
+
+#[test]
+fn the_reading_carries_on_when_focus_comes_back() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(!app.reading().is_animating());
+
+    app.on_focus(true, 3.0);
+
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn a_pause_the_presenter_chose_stays_paused_when_focus_comes_back() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::TogglePlay);
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+}
+
+#[test]
+fn carrying_on_when_back_can_be_turned_off() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::SetResumeOnFocus(false));
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+    assert!(!app.settings().resume_on_focus);
+}
+
+#[test]
+fn moving_the_reading_while_away_means_no_carrying_on() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+}
+
+#[test]
+fn clicking_play_to_come_back_plays_once_without_a_second_toggle() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    // The click lands on Play in the same frame focus comes back.
+    app.handle(EditorAction::TogglePlay);
+    app.on_focus(true, 3.0);
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn the_pause_notice_says_how_it_will_carry_on() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.ends_with("Click back to resume."))
+    );
+    app.on_focus(true, 3.0);
+    let texts = notice_texts(&app);
+    assert!(!texts.iter().any(|t| t.starts_with("Paused")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Resumed."), "{texts:?}");
+}

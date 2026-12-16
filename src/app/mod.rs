@@ -16,7 +16,7 @@ use crate::hotkeys::{
 };
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
-use crate::reading::{Anchors, Command, Jump, Reading, SpeedLevel};
+use crate::reading::{Anchors, Command, Jump, Phase, Reading, SpeedLevel};
 use crate::script::{
     ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
 };
@@ -44,6 +44,8 @@ struct BlurWatch {
     since: Option<f64>,
     /// This stretch has already paused the Reading, so playing on isn't undone.
     handled: bool,
+    /// The Reading is paused because of this stretch, so coming back may carry on.
+    paused: bool,
 }
 
 impl BlurWatch {
@@ -80,6 +82,46 @@ pub fn should_auto_pause(state: AutoPause) -> bool {
         && !state.app_focused
         && !state.already_handled
         && state.unfocused_for >= BLUR_GRACE_SECONDS
+}
+
+/// Shown when clicking outside pauses the Reading.
+const PAUSED_NOTICE: &str = "Paused: you clicked outside.";
+/// Shown when coming back carries on.
+const RESUMED_NOTICE: &str = "Resumed.";
+
+/// Actions after which a pause from clicking outside is the presenter's to undo, not
+/// the app's: playing or pausing, moving the Reading, or changing the Script.
+fn touches_the_reading(action: &EditorAction) -> bool {
+    matches!(
+        action,
+        EditorAction::TogglePlay
+            | EditorAction::Seek(_)
+            | EditorAction::GoToSection(_)
+            | EditorAction::Jump(_)
+            | EditorAction::Resume
+            | EditorAction::TextChanged
+            | EditorAction::New
+            | EditorAction::Open
+            | EditorAction::OpenPath(_)
+    )
+}
+
+/// Everything the carry-on-when-back rule looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoResume {
+    /// Focus has just come back to one of the app's windows.
+    pub came_back: bool,
+    /// The last pause came from clicking outside, not from the presenter.
+    pub paused_by_blur: bool,
+    /// Nothing has started the Reading again since.
+    pub still_paused: bool,
+    pub enabled: bool,
+}
+
+/// Carry on only after a pause the app made itself: a pause the presenter chose, or a
+/// Reading they've already restarted or stopped, is left alone.
+pub fn should_auto_resume(state: AutoResume) -> bool {
+    state.enabled && state.came_back && state.paused_by_blur && state.still_paused
 }
 
 /// Changed settings are written at most this often while the app runs, and always on exit.
@@ -201,6 +243,8 @@ pub struct TeleprompterApp {
     focus_frames: u8,
     /// Pause when the presenter clicks into another app.
     pause_on_blur: bool,
+    /// Carry on when the presenter comes back after an outside-click pause.
+    resume_on_focus: bool,
     /// Whether, and since when, none of the app's windows has had focus.
     blur: BlurWatch,
 }
@@ -229,6 +273,7 @@ impl TeleprompterApp {
             edit_buffer: String::new(),
             reading: Reading::new(launch.speed, launch.countdown),
             pause_on_blur: launch.pause_on_blur,
+            resume_on_focus: launch.resume_on_focus,
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
@@ -269,6 +314,7 @@ impl TeleprompterApp {
             speed: self.reading.speed(),
             countdown: self.reading.countdown_enabled(),
             pause_on_blur: self.pause_on_blur,
+            resume_on_focus: self.resume_on_focus,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
         }
@@ -345,6 +391,9 @@ impl TeleprompterApp {
 
     /// Carries out a global hotkey's action.
     pub fn hotkey(&mut self, action: HotkeyAction) {
+        if action != HotkeyAction::Focus {
+            self.blur.paused = false;
+        }
         let command = match action {
             HotkeyAction::PlayPause => Command::TogglePlay,
             HotkeyAction::Faster => Command::Faster,
@@ -512,6 +561,10 @@ impl TeleprompterApp {
     }
 
     pub fn handle(&mut self, action: EditorAction) {
+        if touches_the_reading(&action) {
+            // The presenter took over, so coming back won't carry on by itself.
+            self.blur.paused = false;
+        }
         match action {
             EditorAction::Open => self.request(Next::OpenPicked),
             EditorAction::OpenPath(path) => self.request(Next::OpenPath(path)),
@@ -536,6 +589,7 @@ impl TeleprompterApp {
             }
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
             EditorAction::SetPauseOnBlur(enabled) => self.pause_on_blur = enabled,
+            EditorAction::SetResumeOnFocus(enabled) => self.resume_on_focus = enabled,
             EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
             EditorAction::FontLarger => {
                 self.appearance.font_size = self.appearance.font_size.larger()
@@ -674,6 +728,7 @@ impl TeleprompterApp {
     }
 
     fn replace_document(&mut self, document: ScriptDocument) {
+        self.blur.paused = false;
         self.edit_buffer = document.text().to_owned();
         self.document = document;
         self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
@@ -764,6 +819,21 @@ impl TeleprompterApp {
     /// Notes whether any of the app's windows has focus at `now` (seconds), pausing the
     /// Reading the first time it's been away long enough.
     pub fn on_focus(&mut self, app_focused: bool, now: f64) {
+        let came_back = app_focused && self.blur.since.is_some();
+        let resume = should_auto_resume(AutoResume {
+            came_back,
+            paused_by_blur: self.blur.paused,
+            still_paused: matches!(self.reading.phase(), Phase::Paused | Phase::Idle),
+            enabled: self.resume_on_focus,
+        });
+        if came_back {
+            self.blur.paused = false;
+        }
+        if resume {
+            self.reading.play();
+            self.notices.dismiss_matching(PAUSED_NOTICE);
+            self.notices.info(RESUMED_NOTICE);
+        }
         let since = self.blur.update(app_focused, now);
         let pause = should_auto_pause(AutoPause {
             app_focused,
@@ -775,9 +845,15 @@ impl TeleprompterApp {
         });
         if pause {
             self.blur.handled = true;
+            self.blur.paused = true;
             self.reading.pause();
-            self.notices
-                .info("Paused: you clicked outside. Press Space or Play to go on.");
+            self.notices.dismiss_matching(RESUMED_NOTICE);
+            let how = if self.resume_on_focus {
+                "Click back to resume."
+            } else {
+                "Press Space or Play to go on."
+            };
+            self.notices.info(format!("{PAUSED_NOTICE} {how}"));
         }
     }
 
@@ -854,6 +930,7 @@ impl eframe::App for TeleprompterApp {
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
             pause_on_blur: self.pause_on_blur,
+            resume_on_focus: self.resume_on_focus,
             visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,

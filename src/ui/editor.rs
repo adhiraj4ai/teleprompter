@@ -37,6 +37,8 @@ pub enum EditorAction {
     SetCountdown(bool),
     /// Pause when the presenter clicks into another app.
     SetPauseOnBlur(bool),
+    /// Carry on when the presenter comes back after an outside-click pause.
+    SetResumeOnFocus(bool),
     Jump(Jump),
     /// Scrub to this fraction (0.0 to 1.0) of the Script.
     Seek(f32),
