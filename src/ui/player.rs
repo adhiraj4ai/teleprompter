@@ -190,6 +190,8 @@ impl Player {
         editor::shortcuts(&ctx, &mut out.actions);
         editor::dropped_files(&ctx, &mut out.actions);
         self.popup_shortcuts(&ctx);
+        // Before any widget runs, so a focused button never also takes Space or an arrow.
+        playback_keys(&ctx, &mut out.actions);
         self.sync_window(&ctx, &view, &mut out.prompter.events);
 
         let choice_in_script = self.popups.script
@@ -247,7 +249,6 @@ impl Player {
                 };
                 self.stage
                     .show(ui, stage_rect, &prompter, &mut out.prompter);
-                playback_keys(&ctx, &mut out.actions);
 
                 if show_topics {
                     let topics_rect = egui::Rect::from_min_max(
@@ -1001,7 +1002,26 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-/// Space, arrows and ⌘ +/−/0 over the Prompter, when no text field has the keyboard.
+/// What a plain key press does over the Prompter: Space plays or pauses, ←/→ move a
+/// paragraph, ↑/↓ change speed.
+fn playback_action(key: egui::Key) -> Option<EditorAction> {
+    use egui::Key;
+    Some(match key {
+        Key::Space => EditorAction::TogglePlay,
+        Key::ArrowLeft => EditorAction::Jump(Jump::PreviousParagraph),
+        Key::ArrowRight => EditorAction::Jump(Jump::NextParagraph),
+        Key::ArrowUp => EditorAction::Faster,
+        Key::ArrowDown => EditorAction::Slower,
+        _ => return None,
+    })
+}
+
+/// Playback keys and ⌘ +/−/0 in the main window.
+///
+/// The keys are taken out of the frame's input, so the widget that last had focus (a
+/// button, say) can't act on them too, and a stray focus is dropped so arrows don't walk
+/// it around the controls. Only a text field in this window keeps its keys; the Script
+/// editor lives in its own window, so it only ever sees keys typed there.
 fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     use egui::{Key, KeyboardShortcut, Modifiers};
     ctx.input_mut(|input| {
@@ -1016,18 +1036,23 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
             }
         }
     });
-    if ctx.egui_wants_keyboard_input() {
+    if ctx.text_edit_focused() {
         return;
     }
-    ctx.input(|input| {
-        for (key, action) in [
-            (Key::Space, EditorAction::TogglePlay),
-            (Key::ArrowLeft, EditorAction::Jump(Jump::PreviousParagraph)),
-            (Key::ArrowRight, EditorAction::Jump(Jump::NextParagraph)),
-            (Key::ArrowUp, EditorAction::Faster),
-            (Key::ArrowDown, EditorAction::Slower),
+    if let Some(id) = ctx.memory(|m| m.focused()) {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+    ctx.input_mut(|input| {
+        for key in [
+            Key::Space,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
         ] {
-            if input.key_pressed(key) {
+            if input.consume_key(Modifiers::NONE, key)
+                && let Some(action) = playback_action(key)
+            {
                 actions.push(action);
             }
         }
@@ -1121,6 +1146,72 @@ pub fn install_style(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn space_press() -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Runs frames of a window holding one button (focused) and, optionally, a text field
+    /// (focused instead). Returns the actions from the last frame and whether the button
+    /// was pressed in it.
+    fn press_space(focus_text: bool) -> (Vec<EditorAction>, bool) {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut result = (Vec::new(), false);
+        for input in [egui::RawInput::default(), space_press()] {
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut actions = Vec::new();
+                playback_keys(ui.ctx(), &mut actions);
+                let button = ui.add(egui::Button::new("Next"));
+                let field = ui.add(egui::TextEdit::singleline(&mut text));
+                let focus = if focus_text { field.id } else { button.id };
+                ui.ctx().memory_mut(|m| m.request_focus(focus));
+                result = (actions, button.clicked());
+            });
+            output.textures_delta.clear();
+        }
+        result
+    }
+
+    #[test]
+    fn space_plays_even_when_a_button_has_focus() {
+        let (actions, button_pressed) = press_space(false);
+        assert_eq!(actions, vec![EditorAction::TogglePlay]);
+        assert!(!button_pressed);
+    }
+
+    #[test]
+    fn space_types_into_a_focused_text_field_instead() {
+        let (actions, _) = press_space(true);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn plain_keys_drive_playback_and_others_do_nothing() {
+        use egui::Key;
+        assert_eq!(playback_action(Key::Space), Some(EditorAction::TogglePlay));
+        assert_eq!(
+            playback_action(Key::ArrowLeft),
+            Some(EditorAction::Jump(Jump::PreviousParagraph))
+        );
+        assert_eq!(
+            playback_action(Key::ArrowRight),
+            Some(EditorAction::Jump(Jump::NextParagraph))
+        );
+        assert_eq!(playback_action(Key::ArrowUp), Some(EditorAction::Faster));
+        assert_eq!(playback_action(Key::ArrowDown), Some(EditorAction::Slower));
+        assert_eq!(playback_action(Key::A), None);
+        assert_eq!(playback_action(Key::Enter), None);
+    }
 
     #[test]
     fn the_layout_from_last_launch_comes_back_unchanged() {
