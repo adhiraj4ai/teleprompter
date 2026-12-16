@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::SpeedLevel;
+use crate::settings::clicker::{Clicker, ClickerAction, ClickerKey, ClickerPreset};
 use crate::settings::{
     AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
     ReadingFont, RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
@@ -21,6 +22,53 @@ pub struct SettingsFile {
     reading: ReadingSection,
     mouse: MouseSection,
     hotkeys: HotkeysSection,
+    clicker: ClickerSection,
+}
+
+/// `[clicker]`: the preset, and for Custom one key per action, such as
+/// `next_paragraph = "PageDown"` or `resume = "shift+F5"`.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ClickerSection {
+    preset: String,
+    custom: BTreeMap<String, String>,
+}
+
+impl From<&Clicker> for ClickerSection {
+    fn from(clicker: &Clicker) -> Self {
+        Self {
+            preset: clicker.preset.key_name().to_owned(),
+            custom: clicker
+                .custom
+                .iter()
+                .map(|(key, action)| {
+                    let shift = if key.shift { "shift+" } else { "" };
+                    (action.key_name().to_owned(), format!("{shift}{}", key.key))
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<ClickerSection> for Clicker {
+    fn from(section: ClickerSection) -> Self {
+        let custom = section
+            .custom
+            .iter()
+            .filter_map(|(action, key)| {
+                let action = ClickerAction::from_key_name(action)?;
+                let key = match key.strip_prefix("shift+") {
+                    Some(key) => ClickerKey::shifted(key),
+                    None => ClickerKey::new(key),
+                };
+                (!key.key.is_empty()).then_some((key, action))
+            })
+            .collect();
+        Self {
+            preset: ClickerPreset::from_key_name(&section.preset),
+            custom,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -256,6 +304,7 @@ impl From<&Settings> for SettingsFile {
             },
             mouse: settings.mouse.into(),
             hotkeys: HotkeysSection(settings.hotkeys.clone()),
+            clicker: (&settings.clicker).into(),
         }
     }
 }
@@ -283,6 +332,7 @@ impl From<SettingsFile> for Settings {
             resume_on_focus: file.reading.resume_on_focus,
             mouse: file.mouse.into(),
             hotkeys: file.hotkeys.0,
+            clicker: file.clicker.into(),
         }
     }
 }
@@ -618,5 +668,40 @@ countdown = false
             Settings::from(back).appearance.placement,
             Placement::UnderCamera
         );
+    }
+
+    #[test]
+    fn custom_clicker_keys_are_remembered() {
+        let mut settings = Settings::default();
+        settings.clicker.preset = ClickerPreset::Custom;
+        settings.clicker.custom = vec![
+            (ClickerKey::new("PageDown"), ClickerAction::NextParagraph),
+            (ClickerKey::shifted("F5"), ClickerAction::Resume),
+        ];
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        assert!(text.contains("resume = \"shift+F5\""), "{text}");
+        let back = Settings::from(toml::from_str::<SettingsFile>(&text).expect("parses"));
+        assert_eq!(back.clicker.preset, ClickerPreset::Custom);
+        let mut custom = back.clicker.custom;
+        custom.sort_by_key(|(_, a)| a.key_name());
+        assert_eq!(
+            custom,
+            vec![
+                (ClickerKey::new("PageDown"), ClickerAction::NextParagraph),
+                (ClickerKey::shifted("F5"), ClickerAction::Resume),
+            ]
+        );
+    }
+
+    #[test]
+    fn older_settings_files_get_the_standard_clicker_keys() {
+        let file: SettingsFile = toml::from_str("[reading]\nspeed = 3\n").expect("parses");
+        assert_eq!(Settings::from(file).clicker, Clicker::default());
+        let odd: SettingsFile =
+            toml::from_str("[clicker]\npreset = \"custom\"\n[clicker.custom]\nwarp = \"F9\"\n")
+                .expect("parses");
+        let clicker = Settings::from(odd).clicker;
+        assert_eq!(clicker.preset, ClickerPreset::Custom);
+        assert!(clicker.custom.is_empty());
     }
 }

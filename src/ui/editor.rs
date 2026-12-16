@@ -39,6 +39,15 @@ pub enum EditorAction {
     SetPauseOnBlur(bool),
     /// Dock the Prompter under the camera, or put it back where it was.
     ToggleUnderCamera,
+    /// A presentation clicker button was pressed.
+    Clicker(crate::settings::clicker::ClickerAction),
+    /// New clicker settings: the preset, or a custom key cleared.
+    SetClicker(crate::settings::clicker::Clicker),
+    /// A custom clicker key was pressed while setting one.
+    SetClickerKey(
+        crate::settings::clicker::ClickerAction,
+        crate::settings::clicker::ClickerKey,
+    ),
     /// Carry on when the presenter comes back after an outside-click pause.
     SetResumeOnFocus(bool),
     Jump(Jump),

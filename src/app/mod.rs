@@ -98,6 +98,7 @@ fn touches_the_reading(action: &EditorAction) -> bool {
             | EditorAction::Seek(_)
             | EditorAction::GoToSection(_)
             | EditorAction::Jump(_)
+            | EditorAction::Clicker(_)
             | EditorAction::Resume
             | EditorAction::TextChanged
             | EditorAction::New
@@ -218,6 +219,7 @@ pub struct TeleprompterApp {
     appearance: Appearance,
     mouse: MouseActions,
     hotkeys: Bindings,
+    clicker: crate::settings::clicker::Clicker,
     player: Player,
     prompter_visible: bool,
     /// From the Prompter window's last layout.
@@ -285,6 +287,7 @@ impl TeleprompterApp {
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
+            clicker: launch.clicker,
             player: Player::with_layout(state.layout),
             prompter_visible: true,
             end_offset: 0.0,
@@ -326,6 +329,7 @@ impl TeleprompterApp {
             resume_on_focus: self.resume_on_focus,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
+            clicker: self.clicker.clone(),
         }
     }
 
@@ -615,6 +619,14 @@ impl TeleprompterApp {
                 self.appearance = appearance;
             }
             EditorAction::ToggleUnderCamera => self.toggle_under_camera(),
+            EditorAction::Clicker(action) => self.clicker_action(action),
+            EditorAction::SetClicker(clicker) => self.clicker = clicker,
+            EditorAction::SetClickerKey(action, key) => {
+                let reserved = crate::ui::clicker::reserved();
+                if let Err(err) = self.clicker.set_custom(action, key, &reserved) {
+                    self.notices.error(err.to_string());
+                }
+            }
             EditorAction::SetMouse(mouse) => self.mouse = mouse,
             EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
             EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
@@ -818,6 +830,22 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// What a clicker button does.
+    fn clicker_action(&mut self, action: crate::settings::clicker::ClickerAction) {
+        use crate::settings::clicker::ClickerAction as A;
+        match action {
+            A::NextParagraph => self.handle(EditorAction::Jump(Jump::NextParagraph)),
+            A::PreviousParagraph => self.handle(EditorAction::Jump(Jump::PreviousParagraph)),
+            A::PlayPause => self.handle(EditorAction::TogglePlay),
+            A::Pause => self.reading.pause(),
+            A::Resume => self.reading.play(),
+            A::PlayFromTop => {
+                self.reading.jump(Jump::Top, &self.anchors, self.end_offset);
+                self.reading.play();
+            }
+        }
+    }
+
     /// Docks the Prompter under the camera, or puts it back where it was before.
     fn toggle_under_camera(&mut self) {
         self.appearance.placement = if self.appearance.placement == Placement::UnderCamera {
@@ -959,6 +987,7 @@ impl eframe::App for TeleprompterApp {
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
+            clicker: &self.clicker,
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
             visible: self.prompter_visible,

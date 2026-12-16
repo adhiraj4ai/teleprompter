@@ -1342,3 +1342,33 @@ fn leaving_the_camera_with_nothing_remembered_goes_to_the_top_centre() {
     app.handle(EditorAction::ToggleUnderCamera);
     assert_eq!(app.appearance().placement, Placement::TopCenter);
 }
+
+#[test]
+fn clicker_buttons_move_and_play_the_script() {
+    use crate::settings::clicker::ClickerAction as A;
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::Clicker(A::Pause));
+    assert!(!app.reading().is_animating());
+    app.handle(EditorAction::Clicker(A::Resume));
+    assert!(app.reading().is_animating());
+    app.handle(EditorAction::Clicker(A::NextParagraph));
+    let moved = app.reading().offset();
+    assert!(moved > 0.0);
+    app.handle(EditorAction::Clicker(A::PlayFromTop));
+    assert_eq!(app.reading().offset(), 0.0);
+    assert!(app.reading().is_animating());
+    app.handle(EditorAction::Clicker(A::PlayPause));
+    assert!(!app.reading().is_animating());
+}
+
+#[test]
+fn a_clicker_key_the_app_already_uses_is_refused_with_a_notice() {
+    use crate::settings::clicker::{ClickerAction, ClickerKey};
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::SetClickerKey(
+        ClickerAction::Pause,
+        ClickerKey::new("Space"),
+    ));
+    assert!(app.settings().clicker.custom.is_empty());
+    assert!(notice_texts(&app).iter().any(|t| t.contains("Space")));
+}
