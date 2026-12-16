@@ -253,6 +253,8 @@ pub struct TeleprompterApp {
     resume_on_focus: bool,
     /// Whether, and since when, none of the app's windows has had focus.
     blur: BlurWatch,
+    /// Where the Prompter was before it was docked under the camera.
+    placement_before_camera: Option<Placement>,
 }
 
 impl TeleprompterApp {
@@ -306,6 +308,7 @@ impl TeleprompterApp {
             menu: None,
             focus_frames: 0,
             blur: BlurWatch::default(),
+            placement_before_camera: None,
         }
     }
 
@@ -604,7 +607,14 @@ impl TeleprompterApp {
                 self.appearance.font_size = self.appearance.font_size.smaller()
             }
             EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
-            EditorAction::SetAppearance(appearance) => self.appearance = appearance,
+            EditorAction::SetAppearance(appearance) => {
+                let docking = appearance.placement == Placement::UnderCamera;
+                if docking && self.appearance.placement != Placement::UnderCamera {
+                    self.placement_before_camera = Some(self.appearance.placement);
+                }
+                self.appearance = appearance;
+            }
+            EditorAction::ToggleUnderCamera => self.toggle_under_camera(),
             EditorAction::SetMouse(mouse) => self.mouse = mouse,
             EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
             EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
@@ -808,6 +818,18 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// Docks the Prompter under the camera, or puts it back where it was before.
+    fn toggle_under_camera(&mut self) {
+        self.appearance.placement = if self.appearance.placement == Placement::UnderCamera {
+            self.placement_before_camera
+                .take()
+                .unwrap_or(Placement::TopCenter)
+        } else {
+            self.placement_before_camera = Some(self.appearance.placement);
+            Placement::UnderCamera
+        };
+    }
+
     /// Pauses the Reading once the presenter has clicked into another app.
     fn watch_focus(&mut self, ctx: &egui::Context) {
         let focused = |id| ctx.input_for(id, |i| i.viewport().focused) == Some(true);
@@ -878,6 +900,7 @@ impl TeleprompterApp {
             preview_available: self.document.format() == crate::script::ScriptFormat::Markdown,
             mirror: self.appearance.mirror,
             always_on_top: self.appearance.always_on_top,
+            under_camera: self.appearance.placement == Placement::UnderCamera,
             typing: self.player.typing(),
             recent: self.state.recent.paths().to_vec(),
         };

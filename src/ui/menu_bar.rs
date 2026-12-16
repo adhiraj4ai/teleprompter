@@ -37,6 +37,7 @@ pub enum MenuCommand {
     Script,
     ShareTips,
     Focus,
+    UnderCamera,
 }
 
 /// Items macOS provides itself, with their standard titles and shortcuts.
@@ -196,6 +197,12 @@ pub fn menus() -> Vec<MenuSpec> {
                 Separator,
                 toggle("Mirror Text", C::Mirror, None),
                 toggle("Always on Top", C::AlwaysOnTop, None),
+                Separator,
+                toggle(
+                    "Place Under Camera",
+                    C::UnderCamera,
+                    Some(keys::UNDER_CAMERA),
+                ),
             ],
         },
         MenuSpec {
@@ -261,6 +268,7 @@ pub fn editor_action(command: MenuCommand, recent: &[std::path::PathBuf]) -> Opt
         C::PreviousTopic => EditorAction::Jump(Jump::PreviousSection),
         C::NextTopic => EditorAction::Jump(Jump::NextSection),
         C::ShareTips => EditorAction::ShowShareTip,
+        C::UnderCamera => EditorAction::ToggleUnderCamera,
         C::Settings
         | C::Topics
         | C::Preview

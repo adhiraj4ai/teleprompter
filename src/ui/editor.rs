@@ -37,6 +37,8 @@ pub enum EditorAction {
     SetCountdown(bool),
     /// Pause when the presenter clicks into another app.
     SetPauseOnBlur(bool),
+    /// Dock the Prompter under the camera, or put it back where it was.
+    ToggleUnderCamera,
     /// Carry on when the presenter comes back after an outside-click pause.
     SetResumeOnFocus(bool),
     Jump(Jump),
@@ -389,6 +391,7 @@ pub fn main_menu(
     ui: &mut egui::Ui,
     recent: &[PathBuf],
     share: ShareView,
+    under_camera: bool,
     actions: &mut Vec<EditorAction>,
 ) {
     let mut add = |ui: &mut egui::Ui, row: MenuItem<'_>, action: EditorAction| {
@@ -420,6 +423,14 @@ pub fn main_menu(
         ui,
         MenuItem::new("Save As…").shortcut(keys::SAVE_AS),
         EditorAction::SaveAs,
+    );
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Place Under Camera")
+            .shortcut(keys::UNDER_CAMERA)
+            .checked(under_camera),
+        EditorAction::ToggleUnderCamera,
     );
     menu::separator(ui);
     add(

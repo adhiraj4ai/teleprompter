@@ -21,6 +21,8 @@ pub enum Placement {
     TopRight,
     Center,
     BottomCenter,
+    /// A narrow strip right under the webcam, sized to the camera's display.
+    UnderCamera,
     /// Dragged by hand: the window's top-left corner.
     Custom(Point),
 }
@@ -32,12 +34,13 @@ const EDGE_MARGIN: f32 = 24.0;
 const MIN_VISIBLE: f32 = 48.0;
 
 impl Placement {
-    pub const PRESETS: [Placement; 5] = [
+    pub const PRESETS: [Placement; 6] = [
         Placement::TopCenter,
         Placement::TopLeft,
         Placement::TopRight,
         Placement::Center,
         Placement::BottomCenter,
+        Placement::UnderCamera,
     ];
 
     pub fn label(self) -> &'static str {
@@ -47,6 +50,7 @@ impl Placement {
             Placement::TopRight => "Top right",
             Placement::Center => "Centre",
             Placement::BottomCenter => "Bottom centre",
+            Placement::UnderCamera => "Under the camera",
             Placement::Custom(_) => "Custom",
         }
     }
@@ -59,7 +63,9 @@ impl Placement {
         let center_y = (monitor.height - window.height) / 2.0;
         let bottom_y = monitor.height - window.height - EDGE_MARGIN;
         let raw = match self {
-            Placement::TopCenter => Point {
+            // Under the camera is placed from the display list; without one it falls
+            // back to the top centre.
+            Placement::TopCenter | Placement::UnderCamera => Point {
                 x: center_x,
                 y: 0.0,
             },
@@ -81,6 +87,15 @@ impl Placement {
         Point {
             x: raw.x.clamp(0.0, (monitor.width - window.width).max(0.0)),
             y: raw.y.clamp(0.0, (monitor.height - window.height).max(0.0)),
+        }
+    }
+
+    /// How far down the Prompter the Reading line sits. Under the camera it's near the
+    /// top, so the eyes stay close to the lens.
+    pub fn reading_line_fraction(self) -> f32 {
+        match self {
+            Placement::UnderCamera => 0.2,
+            _ => 0.4,
         }
     }
 
@@ -189,5 +204,12 @@ mod tests {
         for preset in Placement::PRESETS {
             assert_eq!(preset.on_screen_or_default(MONITOR, WINDOW), preset);
         }
+    }
+
+    #[test]
+    fn under_the_camera_reads_near_the_top() {
+        assert!(Placement::UnderCamera.reading_line_fraction() < 0.25);
+        assert_eq!(Placement::TopCenter.reading_line_fraction(), 0.4);
+        assert_eq!(at(Placement::UnderCamera), at(Placement::TopCenter));
     }
 }

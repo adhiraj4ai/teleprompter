@@ -2,6 +2,7 @@
 //! dependency. Loading and saving live in [`crate::persist`].
 
 mod appearance;
+pub mod camera;
 mod mouse;
 mod placement;
 mod recent;

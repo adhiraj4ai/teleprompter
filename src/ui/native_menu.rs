@@ -14,6 +14,7 @@ pub struct MenuState {
     pub preview_available: bool,
     pub mirror: bool,
     pub always_on_top: bool,
+    pub under_camera: bool,
     /// A text field has the keyboard, so plain-key playback items step aside.
     pub typing: bool,
     pub recent: Vec<PathBuf>,
@@ -173,6 +174,7 @@ mod mac {
                 (MenuCommand::Preview, state.preview),
                 (MenuCommand::Mirror, state.mirror),
                 (MenuCommand::AlwaysOnTop, state.always_on_top),
+                (MenuCommand::UnderCamera, state.under_camera),
             ] {
                 if let Some(item) = self.checks.get(&command) {
                     item.set_checked(on);
@@ -258,6 +260,7 @@ mod mac {
     fn code(key: Key) -> Option<Code> {
         Some(match key {
             Key::A => Code::KeyA,
+            Key::C => Code::KeyC,
             Key::E => Code::KeyE,
             Key::M => Code::KeyM,
             Key::N => Code::KeyN,

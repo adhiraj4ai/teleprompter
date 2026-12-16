@@ -174,6 +174,7 @@ enum PlacementDto {
     TopRight,
     Center,
     BottomCenter,
+    UnderCamera,
     Custom { x: f32, y: f32 },
 }
 
@@ -210,6 +211,7 @@ impl From<Placement> for PlacementDto {
             Placement::TopRight => Self::TopRight,
             Placement::Center => Self::Center,
             Placement::BottomCenter => Self::BottomCenter,
+            Placement::UnderCamera => Self::UnderCamera,
             Placement::Custom(Point { x, y }) => Self::Custom { x, y },
         }
     }
@@ -223,6 +225,7 @@ impl From<PlacementDto> for Placement {
             PlacementDto::TopRight => Self::TopRight,
             PlacementDto::Center => Self::Center,
             PlacementDto::BottomCenter => Self::BottomCenter,
+            PlacementDto::UnderCamera => Self::UnderCamera,
             PlacementDto::Custom { x, y } if x.is_finite() && y.is_finite() => {
                 Self::Custom(Point { x, y })
             }
@@ -602,6 +605,18 @@ countdown = false
         assert_eq!(
             Settings::from(odd).appearance.font,
             ReadingFont::Hyperlegible
+        );
+    }
+
+    #[test]
+    fn under_the_camera_is_remembered() {
+        let mut settings = Settings::default();
+        settings.appearance.placement = Placement::UnderCamera;
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert_eq!(
+            Settings::from(back).appearance.placement,
+            Placement::UnderCamera
         );
     }
 }

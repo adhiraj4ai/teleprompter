@@ -1304,3 +1304,41 @@ fn the_pause_notice_says_how_it_will_carry_on() {
     assert!(!texts.iter().any(|t| t.starts_with("Paused")), "{texts:?}");
     assert!(texts.iter().any(|t| t == "Resumed."), "{texts:?}");
 }
+
+#[test]
+fn placing_under_the_camera_and_back_restores_the_old_spot() {
+    let mut app = app(FakeDialogs::default());
+    let mut appearance = app.appearance().clone();
+    appearance.placement = Placement::BottomCenter;
+    app.handle(EditorAction::SetAppearance(appearance));
+
+    app.handle(EditorAction::ToggleUnderCamera);
+    assert_eq!(app.appearance().placement, Placement::UnderCamera);
+    app.handle(EditorAction::ToggleUnderCamera);
+    assert_eq!(app.appearance().placement, Placement::BottomCenter);
+}
+
+#[test]
+fn choosing_under_the_camera_in_settings_also_remembers_the_old_spot() {
+    let mut app = app(FakeDialogs::default());
+    let mut appearance = app.appearance().clone();
+    appearance.placement = Placement::TopLeft;
+    app.handle(EditorAction::SetAppearance(appearance.clone()));
+    appearance.placement = Placement::UnderCamera;
+    app.handle(EditorAction::SetAppearance(appearance));
+
+    app.handle(EditorAction::ToggleUnderCamera);
+    assert_eq!(app.appearance().placement, Placement::TopLeft);
+}
+
+#[test]
+fn leaving_the_camera_with_nothing_remembered_goes_to_the_top_centre() {
+    let mut app = app(FakeDialogs::default());
+    let mut appearance = app.appearance().clone();
+    appearance.placement = Placement::UnderCamera;
+    app.handle(EditorAction::SetAppearance(appearance));
+    app.handle(EditorAction::ToggleUnderCamera);
+    app.handle(EditorAction::ToggleUnderCamera);
+    app.handle(EditorAction::ToggleUnderCamera);
+    assert_eq!(app.appearance().placement, Placement::TopCenter);
+}

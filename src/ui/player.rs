@@ -9,6 +9,7 @@ use eframe::egui;
 use crate::hotkeys::Bindings;
 use crate::reading::{Jump, Phase, Reading, SpeedLevel};
 use crate::script::{ScriptDocument, SectionTopic};
+use crate::settings::camera::camera_strip;
 use crate::settings::{
     Appearance, MouseActions, Placement, Point, Size, WindowFrame, WindowLayout,
 };
@@ -141,6 +142,8 @@ pub struct Player {
     settings_always_on_top: Option<bool>,
     passthrough: Option<bool>,
     placement: Option<Placement>,
+    /// The window's size before it was docked under the camera, to go back to.
+    size_before_camera: Option<egui::Vec2>,
     dragging: bool,
     started: bool,
     /// A text field in any of the windows had the keyboard last frame.
@@ -559,7 +562,8 @@ impl Player {
             "Menu: open, save, share tips, quit",
         ));
         super::menu::popup(&menu).show(|ui| {
-            editor::main_menu(ui, view.recent, view.share, &mut out.actions);
+            let under_camera = view.appearance.placement == Placement::UnderCamera;
+            editor::main_menu(ui, view.recent, view.share, under_camera, &mut out.actions);
         });
         let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")
             .label("Topics")
@@ -650,10 +654,31 @@ impl Player {
             height: monitor.y,
         };
         if self.placement != Some(appearance.placement) && !self.dragging {
-            let window = Size {
+            if appearance.placement == Placement::UnderCamera
+                && let Some(strip) = camera_strip(&crate::platform::screens())
+            {
+                self.size_before_camera.get_or_insert(outer.size());
+                let size = egui::vec2(strip.size.width, strip.size.height);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                    strip.at.x, strip.at.y,
+                )));
+                self.placement = Some(Placement::UnderCamera);
+                return;
+            }
+            let mut window = Size {
                 width: outer.width(),
                 height: outer.height(),
             };
+            if appearance.placement != Placement::UnderCamera
+                && let Some(size) = self.size_before_camera.take()
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                window = Size {
+                    width: size.x,
+                    height: size.y,
+                };
+            }
             let placement = appearance.placement.on_screen_or_default(monitor, window);
             let at = placement.position(monitor, window);
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(at.x, at.y)));
@@ -1197,6 +1222,9 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
             if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)) {
                 actions.push(action);
             }
+        }
+        if input.consume_shortcut(&super::menu::keys::UNDER_CAMERA) {
+            actions.push(EditorAction::ToggleUnderCamera);
         }
     });
     if ctx.text_edit_focused() {
