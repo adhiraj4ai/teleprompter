@@ -1,20 +1,19 @@
-//! The editor window (the root viewport): menu, Reading controls and the Script.
+//! The Script drawer, and the actions every part of the window reports.
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::hotkeys::{Binding, Bindings, HotkeyAction};
+use crate::hotkeys::{Binding, HotkeyAction};
 use crate::platform::{SHARE_TIP, ShareSafety};
-use crate::reading::{Jump, Phase, Reading};
-use crate::script::ScriptDocument;
-use crate::settings::{
-    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Rgb, WheelAction,
-};
+use crate::reading::{Jump, SpeedLevel};
 
-use super::notices::Notices;
+use super::icons::Icon;
+use super::widgets::IconButton;
+use crate::script::{ScriptDocument, ScriptStats, stats};
+use crate::settings::{Appearance, MouseActions};
 
-/// What the presenter asked for in the editor window this frame.
+/// What the presenter asked for this frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorAction {
     Open,
@@ -28,8 +27,14 @@ pub enum EditorAction {
     TogglePlay,
     Faster,
     Slower,
+    /// Pick a Scroll speed level directly.
+    SetSpeed(u8),
     SetCountdown(bool),
     Jump(Jump),
+    /// Scrub to this fraction (0.0 to 1.0) of the Script.
+    Seek(f32),
+    /// Go to the start of Section `index`, counted from 0.
+    GoToSection(usize),
     FontLarger,
     FontSmaller,
     FontReset,
@@ -86,141 +91,145 @@ pub struct ShareView {
     pub test_running: bool,
 }
 
-/// Read-only state the editor window draws.
-pub struct EditorView<'a, Next> {
-    pub document: &'a ScriptDocument,
-    pub reading: &'a Reading,
-    pub appearance: &'a Appearance,
-    pub mouse: MouseActions,
-    pub hotkeys: &'a Bindings,
-    pub prompter_visible: bool,
-    pub share: ShareView,
-    pub pending: Option<&'a PendingChoice<Next>>,
-    /// Recently opened Scripts, newest first.
-    pub recent: &'a [PathBuf],
-}
-
-pub fn show<Next>(
+/// The Script pop-up: file buttons above a text editor.
+pub fn script_popup(
     ui: &mut egui::Ui,
-    view: EditorView<'_, Next>,
+    document: &ScriptDocument,
+    speed: SpeedLevel,
     buffer: &mut String,
-    notices: &mut Notices,
-) -> Vec<EditorAction> {
-    let mut actions = Vec::new();
-    let ctx = ui.ctx().clone();
-    set_title(&ctx, view.document);
-    super::hotkeys::capture_keys(&ctx, &mut actions);
-    shortcuts(&ctx, &mut actions);
-    dropped_files(&ctx, &mut actions);
-
-    egui::Panel::top("menu").show(ui, |ui| {
-        menu(ui, view.recent, view.share, &mut actions);
-        share_status(ui, view.share, &mut actions);
-        notices.show(ui);
-        reading_controls(ui, view.reading, &mut actions);
-        appearance_controls(ui, view.appearance, view.prompter_visible, &mut actions);
-        mouse_controls(ui, view.mouse, &mut actions);
-        super::hotkeys::controls(ui, view.hotkeys, &mut actions);
+    recent: &[PathBuf],
+    actions: &mut Vec<EditorAction>,
+) {
+    ui.horizontal(|ui| {
+        let name = document.display_name();
+        let (text, tip, color) = if document.is_dirty() {
+            (
+                format!("● {name}"),
+                "Unsaved changes",
+                ui.visuals().warn_fg_color,
+            )
+        } else {
+            (name, "Saved", ui.visuals().weak_text_color())
+        };
+        ui.label(egui::RichText::new(text).strong().color(color))
+            .on_hover_text(tip);
     });
-    egui::CentralPanel::default().show(ui, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+    ui.add_space(2.0);
+    file_buttons(ui, recent, actions);
+    ui.add_space(4.0);
+    egui::Panel::bottom("script-stats")
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(stats_line(stats(document.blocks()), speed))
+                    .small()
+                    .weak(),
+            )
+            .on_hover_text(
+                "Spoken words only: headings, code and Cues aren't counted. \
+                 The time is at the current Scroll speed.",
+            );
+        });
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
             let edit = egui::TextEdit::multiline(buffer)
-                .hint_text("Type or paste your Script, or open a .md or .txt file…")
-                .desired_width(f32::INFINITY);
+                .hint_text(
+                    "Type or paste your Script here. ## headings start Topics; [PAUSE] is a Cue.",
+                )
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY)
+                .lock_focus(true);
             if ui.add_sized(ui.available_size(), edit).changed() {
                 actions.push(EditorAction::TextChanged);
             }
         });
-    });
-    if let Some(choice) = view.pending {
-        choice_dialog(&ctx, choice, &mut actions);
-    }
-    actions
 }
 
-fn set_title(ctx: &egui::Context, document: &ScriptDocument) {
-    let marker = if document.is_dirty() { "• " } else { "" };
-    let title = format!("{marker}{} — Teleprompter", document.display_name());
-    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+/// "412 words · 3 Cues · about 2:45 at speed 5".
+pub fn stats_line(stats: ScriptStats, speed: SpeedLevel) -> String {
+    let words = match stats.words {
+        1 => "1 word".to_owned(),
+        n => format!("{n} words"),
+    };
+    let cues = match stats.cues {
+        0 => String::new(),
+        1 => " · 1 Cue".to_owned(),
+        n => format!(" · {n} Cues"),
+    };
+    let time = super::chrome::format_duration(speed.reading_seconds(stats.words));
+    format!("{words}{cues} · about {time} at speed {}", speed.get())
 }
 
-fn menu(ui: &mut egui::Ui, recent: &[PathBuf], share: ShareView, actions: &mut Vec<EditorAction>) {
-    egui::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button("File", |ui| {
-            menu_items(
-                ui,
-                actions,
-                [("New", EditorAction::New), ("Open…", EditorAction::Open)],
-            );
-            ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                ui.menu_button("Open Recent", |ui| recent_menu(ui, recent, actions));
-            });
-            ui.separator();
-            menu_items(
-                ui,
-                actions,
-                [
-                    ("Save", EditorAction::Save),
-                    ("Save As…", EditorAction::SaveAs),
-                ],
-            );
-            ui.separator();
-            menu_items(ui, actions, [("Quit", EditorAction::Quit)]);
-        });
-        ui.menu_button("Help", |ui| {
-            menu_items(
-                ui,
-                actions,
-                [("Screen-share tips", EditorAction::ShowShareTip)],
-            );
-            if share.test_available {
-                let test = ui.add_enabled(!share.test_running, egui::Button::new("Test my share"));
-                if test.clicked() {
-                    actions.push(EditorAction::TestShare);
-                }
-            }
-        });
-    });
-}
-
-/// One line saying how far the windows are kept out of shares, with "Test my share".
-fn share_status(ui: &mut egui::Ui, share: ShareView, actions: &mut Vec<EditorAction>) {
+fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
     ui.horizontal(|ui| {
-        let (icon, colour) = match share.safety {
-            ShareSafety::Hidden => ("✔", egui::Color32::from_rgb(120, 200, 140)),
-            ShareSafety::HiddenWhereAllowed => ("ℹ", egui::Color32::from_rgb(230, 200, 110)),
-            ShareSafety::MayBeVisible => ("⚠", egui::Color32::from_rgb(240, 120, 110)),
-        };
-        ui.colored_label(colour, format!("{icon} {}", share.safety.label()))
-            .on_hover_text(share.safety.explanation());
-        if share.test_available {
-            let label = if share.test_running {
-                "Testing…"
-            } else {
-                "Test my share"
-            };
-            let button = ui
-                .add_enabled(!share.test_running, egui::Button::new(label).small())
-                .on_hover_text(
-                    "Asks macOS whether the Prompter can be captured. Needs Screen Recording \
-                     permission. A good sign, not proof.",
-                );
-            if button.clicked() {
-                actions.push(EditorAction::TestShare);
-            }
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let new = IconButton::new(Icon::NewFile, "New Script (⌘N)").label("New");
+        if ui.add(new).clicked() {
+            actions.push(EditorAction::New);
         }
+        let open = IconButton::new(Icon::OpenFile, "Open a .md or .txt file (⌘O)").label("Open");
+        if ui.add(open).clicked() {
+            actions.push(EditorAction::Open);
+        }
+        let recent_button = ui.add(
+            IconButton::new(Icon::Recent, "Scripts opened lately")
+                .label("Recent")
+                .enabled(!recent.is_empty()),
+        );
+        egui::Popup::menu(&recent_button).show(|ui| recent_menu(ui, recent, actions));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let save_as = IconButton::new(Icon::Save, "Save to a new file (⇧⌘S)").label("Save As…");
+            if ui.add(save_as).clicked() {
+                actions.push(EditorAction::SaveAs);
+            }
+            let save = IconButton::new(Icon::Save, "Save (⌘S)").label("Save");
+            if ui.add(save).clicked() {
+                actions.push(EditorAction::Save);
+            }
+        });
     });
 }
 
-fn menu_items<const N: usize>(
+/// The ☰ menu in the title bar.
+pub fn main_menu(
     ui: &mut egui::Ui,
+    recent: &[PathBuf],
+    share: ShareView,
     actions: &mut Vec<EditorAction>,
-    items: [(&str, EditorAction); N],
 ) {
-    for (label, action) in items {
+    for (label, action) in [("New", EditorAction::New), ("Open…", EditorAction::Open)] {
         if ui.button(label).clicked() {
             actions.push(action);
         }
+    }
+    ui.add_enabled_ui(!recent.is_empty(), |ui| {
+        ui.menu_button("Open Recent", |ui| recent_menu(ui, recent, actions));
+    });
+    ui.separator();
+    for (label, action) in [
+        ("Save", EditorAction::Save),
+        ("Save As…", EditorAction::SaveAs),
+    ] {
+        if ui.button(label).clicked() {
+            actions.push(action);
+        }
+    }
+    ui.separator();
+    if ui.button("Screen-share tips").clicked() {
+        actions.push(EditorAction::ShowShareTip);
+    }
+    if share.test_available {
+        let test = ui.add_enabled(!share.test_running, egui::Button::new("Test my share"));
+        if test.clicked() {
+            actions.push(EditorAction::TestShare);
+        }
+    }
+    ui.separator();
+    if ui.button("Quit").clicked() {
+        actions.push(EditorAction::Quit);
     }
 }
 
@@ -241,7 +250,7 @@ fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAc
     }
 }
 
-fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+pub fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     use egui::{Key, KeyboardShortcut, Modifiers};
     let table = [
         (
@@ -260,6 +269,10 @@ fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
             KeyboardShortcut::new(Modifiers::COMMAND, Key::N),
             EditorAction::New,
         ),
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND, Key::Q),
+            EditorAction::Quit,
+        ),
     ];
     ctx.input_mut(|input| {
         for (shortcut, action) in table {
@@ -270,7 +283,7 @@ fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     });
 }
 
-/// Files dropped on a window. Only the first is opened.
+/// Files dropped on the window. Only the first is opened.
 pub fn first_dropped_file(ctx: &egui::Context) -> Option<PathBuf> {
     ctx.input(|i| {
         i.raw
@@ -281,158 +294,13 @@ pub fn first_dropped_file(ctx: &egui::Context) -> Option<PathBuf> {
     })
 }
 
-fn dropped_files(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+pub fn dropped_files(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     if let Some(path) = first_dropped_file(ctx) {
         actions.push(EditorAction::OpenPath(path));
     }
 }
 
-fn reading_controls(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
-    ui.horizontal_wrapped(|ui| {
-        let play_label = match reading.phase() {
-            Phase::Playing | Phase::Countdown { .. } => "⏸ Pause",
-            Phase::Idle | Phase::Paused | Phase::Finished => "▶ Play",
-        };
-        if ui.button(play_label).clicked() {
-            actions.push(EditorAction::TogglePlay);
-        }
-        ui.separator();
-        if ui.button("Slower").clicked() {
-            actions.push(EditorAction::Slower);
-        }
-        ui.label(format!("Speed {}", reading.speed().get()));
-        if ui.button("Faster").clicked() {
-            actions.push(EditorAction::Faster);
-        }
-        ui.separator();
-        let jumps = [
-            ("⏮", "Back to the top", Jump::Top),
-            ("«", "Previous Section", Jump::PreviousSection),
-            ("‹", "Back a paragraph", Jump::PreviousParagraph),
-            ("›", "Forward a paragraph", Jump::NextParagraph),
-            ("»", "Next Section", Jump::NextSection),
-        ];
-        for (label, tip, jump) in jumps {
-            if ui.button(label).on_hover_text(tip).clicked() {
-                actions.push(EditorAction::Jump(jump));
-            }
-        }
-        ui.separator();
-        let mut countdown = reading.countdown_enabled();
-        if ui.checkbox(&mut countdown, "3-2-1 countdown").changed() {
-            actions.push(EditorAction::SetCountdown(countdown));
-        }
-    });
-}
-
-fn appearance_controls(
-    ui: &mut egui::Ui,
-    appearance: &Appearance,
-    prompter_visible: bool,
-    actions: &mut Vec<EditorAction>,
-) {
-    let mut edited = appearance.clone();
-    egui::CollapsingHeader::new("Prompter window")
-        .id_salt("appearance")
-        .show(ui, |ui| {
-            let mut visible = prompter_visible;
-            if ui.checkbox(&mut visible, "Show the Prompter").changed() {
-                actions.push(EditorAction::SetPrompterVisible(visible));
-            }
-            let mut points = edited.font_size.points();
-            ui.add(
-                egui::Slider::new(&mut points, FontSize::MIN..=FontSize::MAX)
-                    .text("Font size (pt)"),
-            );
-            edited.font_size = FontSize::new(points);
-
-            let mut transparency = edited.transparency;
-            ui.add(egui::Slider::new(&mut transparency, 0.0..=1.0).text("Background transparency"));
-            edited.set_transparency(transparency);
-
-            ui.horizontal(|ui| {
-                ui.label("Text");
-                color_picker(ui, &mut edited.text_color);
-                ui.label("Background");
-                color_picker(ui, &mut edited.background_color);
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut edited.always_on_top, "Always on top");
-                ui.checkbox(&mut edited.mirror, "Mirror");
-                ui.checkbox(&mut edited.click_through, "Click-through")
-                    .on_hover_text("The Prompter ignores the mouse. Untick here to get it back.");
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Position");
-                for preset in Placement::PRESETS {
-                    if ui
-                        .selectable_label(edited.placement == preset, preset.label())
-                        .clicked()
-                    {
-                        edited.placement = preset;
-                    }
-                }
-            });
-        });
-    if &edited != appearance {
-        actions.push(EditorAction::SetAppearance(edited));
-    }
-}
-
-fn color_picker(ui: &mut egui::Ui, color: &mut Rgb) {
-    let mut rgb = [color.0, color.1, color.2];
-    if ui.color_edit_button_srgb(&mut rgb).changed() {
-        *color = Rgb(rgb[0], rgb[1], rgb[2]);
-    }
-}
-
-/// The three "what the mouse does over the Prompter" choices.
-fn mouse_controls(ui: &mut egui::Ui, mouse: MouseActions, actions: &mut Vec<EditorAction>) {
-    egui::CollapsingHeader::new("Mouse over the Prompter").show(ui, |ui| {
-        let mut edited = mouse;
-        egui::Grid::new("mouse-actions")
-            .num_columns(2)
-            .show(ui, |ui| {
-                choice(ui, "Wheel", &mut edited.wheel, &WheelAction::ALL, |a| {
-                    a.label()
-                });
-                choice(ui, "Click", &mut edited.click, &ClickAction::ALL, |a| {
-                    a.label()
-                });
-                choice(
-                    ui,
-                    "Double click",
-                    &mut edited.double_click,
-                    &DoubleClickAction::ALL,
-                    |a| a.label(),
-                );
-            });
-        if edited != mouse {
-            actions.push(EditorAction::SetMouse(edited));
-        }
-    });
-}
-
-/// A labelled drop-down row in a two-column grid.
-fn choice<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut T,
-    options: &[T],
-    name: fn(T) -> &'static str,
-) {
-    ui.label(label);
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(name(*value))
-        .show_ui(ui, |ui| {
-            for &option in options {
-                ui.selectable_value(value, option, name(option));
-            }
-        });
-    ui.end_row();
-}
-
-fn choice_dialog<Next>(
+pub fn choice_dialog<Next>(
     ctx: &egui::Context,
     choice: &PendingChoice<Next>,
     actions: &mut Vec<EditorAction>,
@@ -487,7 +355,7 @@ fn choice_dialog<Next>(
                 ui.heading("Keeping the Prompter out of your share");
                 ui.label(SHARE_TIP);
                 ui.label(
-                    egui::RichText::new("You can see this again under Help › Screen-share tips.")
+                    egui::RichText::new("You can see this again under ☰ › Screen-share tips.")
                         .weak(),
                 );
                 if ui.button("Got it").clicked() {
@@ -511,4 +379,36 @@ fn choice_dialog<Next>(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stats_line_reads_naturally() {
+        let one = ScriptStats { words: 1, cues: 0 };
+        assert_eq!(
+            stats_line(one, SpeedLevel::DEFAULT),
+            "1 word · about 0:00 at speed 5"
+        );
+        let talk = ScriptStats {
+            words: 450,
+            cues: 3,
+        };
+        assert_eq!(
+            stats_line(talk, SpeedLevel::DEFAULT),
+            "450 words · 3 Cues · about 3:00 at speed 5"
+        );
+        assert_eq!(
+            stats_line(
+                ScriptStats {
+                    words: 450,
+                    cues: 1
+                },
+                SpeedLevel::new(10)
+            ),
+            "450 words · 1 Cue · about 1:30 at speed 10"
+        );
+    }
 }

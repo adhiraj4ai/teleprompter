@@ -13,7 +13,7 @@ pub use mouse::{
 };
 pub use placement::{Placement, Point, Size};
 pub use recent::RecentScripts;
-pub use state::AppState;
+pub use state::{AppState, WindowFrame, WindowLayout};
 
 use crate::hotkeys::Bindings;
 use crate::reading::SpeedLevel;

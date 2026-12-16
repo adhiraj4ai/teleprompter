@@ -4,14 +4,62 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::RecentScripts;
+use super::{Point, RecentScripts, Size};
 
-/// Recent Scripts and the Section each was last read at.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A window's top-left corner and inner size, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowFrame {
+    pub position: Point,
+    pub size: Size,
+}
+
+impl WindowFrame {
+    /// Smallest size a remembered pop-up is given back.
+    pub const MIN_SIZE: Size = Size {
+        width: 320.0,
+        height: 240.0,
+    };
+
+    /// This frame, grown to at least [`Self::MIN_SIZE`], or `None` when it holds
+    /// numbers no window could have (for example from a hand-edited state file).
+    pub fn sanitized(self) -> Option<Self> {
+        let numbers = [
+            self.position.x,
+            self.position.y,
+            self.size.width,
+            self.size.height,
+        ];
+        if numbers.iter().any(|n| !n.is_finite()) {
+            return None;
+        }
+        Some(Self {
+            position: self.position,
+            size: Size {
+                width: self.size.width.max(Self::MIN_SIZE.width),
+                height: self.size.height.max(Self::MIN_SIZE.height),
+            },
+        })
+    }
+}
+
+/// How the window was laid out when the app last ran.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WindowLayout {
+    /// The topics list beside the Prompter was hidden.
+    pub topics_hidden: bool,
+    /// Where the Script pop-up was, once it has been opened.
+    pub script_popup: Option<WindowFrame>,
+    /// Where the Settings pop-up was, once it has been opened.
+    pub settings_popup: Option<WindowFrame>,
+}
+
+/// Recent Scripts, the Section each was last read at, and the window layout.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AppState {
     pub recent: RecentScripts,
     /// The presenter has seen the first-launch screen-share tip.
     pub share_tip_seen: bool,
+    pub layout: WindowLayout,
     /// Section index (counted from 0) per Script. Kept only for recent Scripts.
     positions: BTreeMap<PathBuf, usize>,
 }
@@ -21,6 +69,7 @@ impl AppState {
         let mut state = Self {
             recent,
             share_tip_seen: false,
+            layout: WindowLayout::default(),
             positions,
         };
         state.forget_stale_positions();
@@ -127,5 +176,29 @@ mod tests {
         state.forget(&p("a"));
         assert!(state.recent.paths().is_empty());
         assert_eq!(state.section(&p("a")), None);
+    }
+
+    #[test]
+    fn remembered_frames_are_kept_sane() {
+        let frame = WindowFrame {
+            position: Point { x: 40.0, y: 60.0 },
+            size: Size {
+                width: 100.0,
+                height: 500.0,
+            },
+        };
+        let sane = frame.sanitized().unwrap();
+        assert_eq!(sane.position, frame.position);
+        assert_eq!(sane.size.width, WindowFrame::MIN_SIZE.width);
+        assert_eq!(sane.size.height, 500.0);
+
+        let broken = WindowFrame {
+            position: Point {
+                x: f32::NAN,
+                y: 0.0,
+            },
+            ..frame
+        };
+        assert_eq!(broken.sanitized(), None);
     }
 }

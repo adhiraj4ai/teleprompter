@@ -11,7 +11,7 @@ use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::SpeedLevel;
 use crate::settings::{
     AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
-    RecentScripts, Rgb, Settings, WheelAction,
+    RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -312,6 +312,46 @@ pub struct StateFile {
     recent: Vec<PathBuf>,
     positions: Vec<PositionEntry>,
     share_tip_seen: bool,
+    topics_hidden: bool,
+    script_popup: Option<FrameDto>,
+    settings_popup: Option<FrameDto>,
+}
+
+/// A remembered window spot and size.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct FrameDto {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl From<WindowFrame> for FrameDto {
+    fn from(frame: WindowFrame) -> Self {
+        Self {
+            x: frame.position.x,
+            y: frame.position.y,
+            width: frame.size.width,
+            height: frame.size.height,
+        }
+    }
+}
+
+impl FrameDto {
+    /// The frame, or `None` when it holds numbers no window could have.
+    fn into_frame(self) -> Option<WindowFrame> {
+        WindowFrame {
+            position: Point {
+                x: self.x,
+                y: self.y,
+            },
+            size: Size {
+                width: self.width,
+                height: self.height,
+            },
+        }
+        .sanitized()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -333,6 +373,9 @@ impl From<&AppState> for StateFile {
                 })
                 .collect(),
             share_tip_seen: state.share_tip_seen,
+            topics_hidden: state.layout.topics_hidden,
+            script_popup: state.layout.script_popup.map(FrameDto::from),
+            settings_popup: state.layout.settings_popup.map(FrameDto::from),
         }
     }
 }
@@ -346,6 +389,11 @@ impl From<StateFile> for AppState {
             .collect();
         let mut state = AppState::new(RecentScripts::from_paths(file.recent), positions);
         state.share_tip_seen = file.share_tip_seen;
+        state.layout = WindowLayout {
+            topics_hidden: file.topics_hidden,
+            script_popup: file.script_popup.and_then(FrameDto::into_frame),
+            settings_popup: file.settings_popup.and_then(FrameDto::into_frame),
+        };
         state
     }
 }
@@ -457,5 +505,29 @@ faster = \"Ctrl+Banana\"
             ..Settings::default()
         };
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn the_window_layout_round_trips_and_old_files_get_the_default() {
+        let mut state = AppState::default();
+        state.layout = WindowLayout {
+            topics_hidden: true,
+            script_popup: Some(WindowFrame {
+                position: Point { x: 30.0, y: 50.0 },
+                size: Size {
+                    width: 600.0,
+                    height: 480.0,
+                },
+            }),
+            settings_popup: None,
+        };
+        let text = serde_json::to_string(&StateFile::from(&state)).unwrap();
+        let back = AppState::from(serde_json::from_str::<StateFile>(&text).unwrap());
+        assert_eq!(back.layout, state.layout);
+
+        let old = AppState::from(
+            serde_json::from_str::<StateFile>(r#"{"recent":[],"share_tip_seen":true}"#).unwrap(),
+        );
+        assert_eq!(old.layout, WindowLayout::default());
     }
 }

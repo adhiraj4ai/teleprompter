@@ -11,7 +11,7 @@ mod service;
 pub use bindings::{BindingError, Bindings, HotkeyAction, known_clash};
 pub use global::GlobalHotkeys;
 pub use key::{Binding, Key, Modifiers, ParseBindingError};
-pub use service::{HotkeyService, NoHotkeys, RegistrationError};
+pub use service::{HotkeyService, NoHotkeys, RegistrationError, refused_notice};
 
 /// True when binding `binding` needs a permission the presenter should be told about
 /// first: media keys on macOS are watched with an event tap, which needs Accessibility.

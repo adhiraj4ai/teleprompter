@@ -759,6 +759,22 @@ fn a_refused_registration_is_shown_as_an_error() {
 }
 
 #[test]
+fn many_refused_registrations_show_one_notice() {
+    let hotkeys = FakeHotkeys::default();
+    for key in [Key::Space, Key::Up, Key::Down] {
+        hotkeys.0.borrow_mut().refuse.push(ctrl_alt(key));
+    }
+    let mut app = app_with_hotkeys(FakeDialogs::default(), MemoryStore::default(), hotkeys);
+
+    app.run_hotkeys();
+    app.run_hotkeys();
+
+    let texts = notice_texts(&app);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].starts_with("3 global hotkeys"), "{}", texts[0]);
+}
+
+#[test]
 fn pressed_hotkeys_drive_the_reading() {
     let hotkeys = FakeHotkeys::default();
     let (_dir, mut app) = {
@@ -996,4 +1012,39 @@ fn a_refused_permission_explains_where_to_allow_it() {
     app.poll_share_test();
 
     assert!(notice_texts(&app)[0].contains("Screen Recording"));
+}
+
+// The control bar: scrub, speed slider and Section picker.
+
+#[test]
+fn the_scrub_bar_moves_to_a_share_of_the_script() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle(EditorAction::Seek(0.5));
+
+    assert_eq!(app.reading().offset(), 300.0);
+}
+
+#[test]
+fn the_speed_slider_sets_a_level_within_limits() {
+    let mut app = app(FakeDialogs::default());
+
+    app.handle(EditorAction::SetSpeed(12));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(12));
+    app.handle(EditorAction::SetSpeed(99));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(SpeedLevel::MAX));
+    assert_eq!(app.settings().speed, SpeedLevel::new(SpeedLevel::MAX));
+}
+
+#[test]
+fn the_section_picker_lists_sections_and_goes_to_one() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert_eq!(app.section_titles(), vec!["Demo", "Q&A"]);
+
+    app.handle(EditorAction::GoToSection(1));
+    assert_eq!(app.reading().offset(), 300.0);
+
+    // A Section the layout doesn't know about is ignored.
+    app.handle(EditorAction::GoToSection(7));
+    assert_eq!(app.reading().offset(), 300.0);
 }

@@ -63,21 +63,22 @@ pub fn capture_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
 }
 
 pub fn controls(ui: &mut egui::Ui, bindings: &Bindings, actions: &mut Vec<EditorAction>) {
-    egui::CollapsingHeader::new("Global hotkeys").show(ui, |ui| {
-        ui.label("These work while another app is in front. Click one to change it.");
-        let waiting = capturing(ui.ctx());
-        egui::Grid::new("hotkeys").num_columns(3).show(ui, |ui| {
+    ui.label("These work while another app is in front. Click one to change it.");
+    let waiting = capturing(ui.ctx());
+    egui::Grid::new("hotkeys")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
             for action in HotkeyAction::ALL {
                 row(ui, action, bindings.get(action), waiting, actions);
             }
         });
-        if let Some(action) = waiting {
-            media_keys(ui, action, actions);
-        }
-        if ui.button("Reset to defaults").clicked() {
-            actions.push(EditorAction::ResetHotkeys);
-        }
-    });
+    if let Some(action) = waiting {
+        media_keys(ui, action, actions);
+    }
+    if ui.button("Reset to defaults").clicked() {
+        actions.push(EditorAction::ResetHotkeys);
+    }
 }
 
 fn row(

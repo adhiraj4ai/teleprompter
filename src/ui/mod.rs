@@ -1,9 +1,15 @@
-//! The egui layer: draws windows from app state and reports user intent as actions.
+//! The egui layer: draws the window from app state and reports user intent as actions.
 
+pub mod chrome;
 pub mod editor;
 pub mod exclusion;
 pub mod fonts;
 pub mod hotkeys;
+pub mod icons;
 pub mod layout;
 pub mod notices;
+pub mod player;
 pub mod prompter;
+pub mod settings_panel;
+pub mod theme;
+pub mod widgets;

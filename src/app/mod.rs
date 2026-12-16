@@ -1,4 +1,4 @@
-//! Composition root: owns app state, runs the windows and carries out their actions.
+//! Composition root: owns app state, runs the window and carries out its actions.
 
 mod dialogs;
 
@@ -16,12 +16,15 @@ use crate::hotkeys::{
 };
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
-use crate::reading::{Anchors, Command, Jump, Reading};
-use crate::script::{ScriptDocument, ScriptError, section_starts, section_title};
+use crate::reading::{Anchors, Command, Jump, Reading, SpeedLevel};
+use crate::script::{
+    ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
+};
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
-use crate::ui::editor::{self, EditorAction, EditorView, PendingChoice};
-use crate::ui::prompter::{PrompterEvent, PrompterView, PrompterWindow};
-use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices, prompter};
+use crate::ui::editor::{self, EditorAction, PendingChoice};
+use crate::ui::player::{self, Player, PlayerView};
+use crate::ui::prompter::PrompterEvent;
+use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
 const MAX_FRAME_SECONDS: f32 = 0.1;
@@ -33,7 +36,12 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Teleprompter")
-            .with_inner_size([560.0, 680.0])
+            .with_inner_size(player::DEFAULT_SIZE)
+            .with_min_inner_size(player::MIN_SIZE)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_has_shadow(false)
+            .with_resizable(true)
             .with_drag_and_drop(true),
         ..Default::default()
     };
@@ -45,6 +53,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
             // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             crate::ui::fonts::install(&cc.egui_ctx);
+            crate::ui::theme::install(&cc.egui_ctx);
             let store: Box<dyn Store> = match FileStore::in_config_dir() {
                 Some(store) => Box::new(store),
                 None => Box::new(NullStore),
@@ -102,7 +111,7 @@ pub struct TeleprompterApp {
     appearance: Appearance,
     mouse: MouseActions,
     hotkeys: Bindings,
-    prompter_window: PrompterWindow,
+    player: Player,
     prompter_visible: bool,
     /// From the Prompter window's last layout.
     end_offset: f32,
@@ -155,7 +164,7 @@ impl TeleprompterApp {
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
-            prompter_window: PrompterWindow::default(),
+            player: Player::with_layout(state.layout),
             prompter_visible: true,
             end_offset: 0.0,
             anchors: Anchors::default(),
@@ -251,8 +260,9 @@ impl TeleprompterApp {
     /// Registers the hotkeys with the OS if they changed, then carries out any that fired.
     pub fn run_hotkeys(&mut self) {
         if self.registered_hotkeys.as_ref() != Some(&self.hotkeys) {
-            for err in self.hotkey_service.register(&self.hotkeys) {
-                self.notices.error(err.to_string());
+            let refused = self.hotkey_service.register(&self.hotkeys);
+            if let Some(text) = crate::hotkeys::refused_notice(&refused) {
+                self.notices.error(text);
             }
             self.registered_hotkeys = Some(self.hotkeys.clone());
         }
@@ -356,6 +366,19 @@ impl TeleprompterApp {
         }
     }
 
+    /// Section titles, in order, for the Section picker.
+    pub fn section_titles(&self) -> Vec<String> {
+        let blocks = self.document.blocks();
+        (0..section_starts(blocks).len())
+            .map(|i| section_title(blocks, i).unwrap_or_else(|| format!("Section {}", i + 1)))
+            .collect()
+    }
+
+    /// Sections with heading levels for the left-side topic navigation.
+    pub fn section_topics(&self) -> Vec<SectionTopic> {
+        section_topics(self.document.blocks())
+    }
+
     pub fn document(&self) -> &ScriptDocument {
         &self.document
     }
@@ -400,6 +423,13 @@ impl TeleprompterApp {
             EditorAction::TogglePlay => self.reading.toggle_play(),
             EditorAction::Faster => self.reading.faster(),
             EditorAction::Slower => self.reading.slower(),
+            EditorAction::SetSpeed(level) => self.reading.set_speed(SpeedLevel::new(level)),
+            EditorAction::Seek(fraction) => self.reading.seek_fraction(fraction, self.end_offset),
+            EditorAction::GoToSection(index) => {
+                if let Some(offset) = self.anchors.section_offset(index) {
+                    self.reading.seek(offset, self.end_offset);
+                }
+            }
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
             EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
             EditorAction::FontLarger => {
@@ -631,41 +661,51 @@ impl eframe::App for TeleprompterApp {
         self.reading
             .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
-        let view = EditorView {
+        let topics = self.section_topics();
+        let view = PlayerView {
             document: &self.document,
             reading: &self.reading,
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
-            prompter_visible: self.prompter_visible,
+            visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,
                 test_available: self.share_tester.available(),
                 test_running: self.share_test.is_some(),
             },
+            share_badge: self.share_safety.needs_badge(),
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
+            topics: &topics,
+            section_offsets: &self.anchors.sections,
+            current_section: self.anchors.section_at(self.reading.offset()),
+            end_offset: self.end_offset,
         };
-        let actions = editor::show(ui, view, &mut self.edit_buffer, &mut self.notices);
-        for action in actions {
+        let output = self
+            .player
+            .show(ui, view, &mut self.edit_buffer, &mut self.notices);
+        for action in output.actions {
             self.handle(action);
         }
-
-        let view = PrompterView {
-            document: &self.document,
-            reading: &self.reading,
-            appearance: &self.appearance,
-            visible: self.prompter_visible,
-            share_badge: self.share_safety.needs_badge(),
-        };
-        let prompter = self.prompter_window.show(&ctx, view);
-        self.apply_layout(prompter.end_offset, prompter.anchors);
-        for event in prompter.events {
+        self.state.layout = self.player.layout();
+        self.apply_layout(output.prompter.end_offset, output.prompter.anchors);
+        for event in output.prompter.events {
             self.handle_prompter(event);
         }
 
         self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
-        self.exclusion.ensure(&ctx, prompter::viewport_id());
+        let popups = self.player.popups();
+        if popups.script {
+            self.exclusion.ensure(&ctx, player::script_viewport_id());
+        } else {
+            self.exclusion.forget(player::script_viewport_id());
+        }
+        if popups.settings {
+            self.exclusion.ensure(&ctx, player::settings_viewport_id());
+        } else {
+            self.exclusion.forget(player::settings_viewport_id());
+        }
         self.run_hotkeys();
         self.poll_share_test();
         if self.share_test.is_some() {
