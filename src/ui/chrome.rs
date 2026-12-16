@@ -73,6 +73,9 @@ pub struct GroupWidths {
     pub left: f32,
     pub centre: f32,
     pub right: f32,
+    /// How far into the centre group its focal point (the Play button's middle) sits.
+    /// That point, not the group's middle, goes at the middle of the row.
+    pub anchor: f32,
 }
 
 /// Picks the controls that fit a row `row_width` wide with the centre group exactly in
@@ -100,7 +103,7 @@ pub fn fit_groups(
 }
 
 fn fits(row_width: f32, gap: f32, widths: GroupWidths) -> bool {
-    let zones = row_zones(0.0, row_width, widths.centre, gap);
+    let zones = row_zones(0.0, row_width, widths.centre, widths.anchor, gap);
     zones.left.1 - zones.left.0 >= widths.left && zones.right.1 - zones.right.0 >= widths.right
 }
 
@@ -113,11 +116,12 @@ pub struct RowZones {
     pub right: (f32, f32),
 }
 
-/// Splits the row from `left` to `right` so a block `centre_width` wide sits exactly in
-/// the middle, with `gap` kept clear on each side of it. When the row is narrower than
-/// the block, the block starts at the left edge and the side zones are empty.
-pub fn row_zones(left: f32, right: f32, centre_width: f32, gap: f32) -> RowZones {
-    let start = ((left + right - centre_width) / 2.0).max(left);
+/// Splits the row from `left` to `right` so the point `anchor` into a block
+/// `centre_width` wide sits exactly in the middle, with `gap` kept clear on each side of
+/// the block. When the row is too narrow, the block starts at the left edge and the side
+/// zones shrink to nothing.
+pub fn row_zones(left: f32, right: f32, centre_width: f32, anchor: f32, gap: f32) -> RowZones {
+    let start = ((left + right) / 2.0 - anchor).max(left);
     let end = start + centre_width;
     let right_start = (end + gap).min(right);
     RowZones {
@@ -232,6 +236,7 @@ mod tests {
             left: 160.0 + if g.speed_label { 70.0 } else { 0.0 },
             centre: 140.0 + if g.paragraphs { 76.0 } else { 0.0 },
             right: 150.0 + if g.look { 230.0 } else { 0.0 },
+            anchor: (140.0 + if g.paragraphs { 76.0 } else { 0.0 }) / 2.0,
         }
     }
 
@@ -294,19 +299,29 @@ mod tests {
 
     #[test]
     fn the_play_controls_sit_in_the_exact_middle() {
-        let zones = row_zones(0.0, 1000.0, 200.0, 10.0);
+        let zones = row_zones(0.0, 1000.0, 200.0, 100.0, 10.0);
         assert_eq!(zones.centre, (400.0, 600.0));
         assert_eq!(zones.left, (0.0, 390.0));
         assert_eq!(zones.right, (610.0, 1000.0));
 
         // Offset rows centre on their own middle.
-        let zones = row_zones(100.0, 500.0, 100.0, 0.0);
+        let zones = row_zones(100.0, 500.0, 100.0, 50.0, 0.0);
         assert_eq!(zones.centre, (250.0, 350.0));
     }
 
     #[test]
+    fn an_off_centre_focal_point_lands_in_the_middle() {
+        // Play's middle is 136 into a 234-wide group: the group shifts left to suit.
+        let zones = row_zones(0.0, 1000.0, 234.0, 136.0, 10.0);
+        assert_eq!(zones.centre, (364.0, 598.0));
+        assert_eq!(zones.centre.0 + 136.0, 500.0);
+        assert_eq!(zones.left, (0.0, 354.0));
+        assert_eq!(zones.right, (608.0, 1000.0));
+    }
+
+    #[test]
     fn a_row_too_narrow_for_the_play_controls_starts_them_at_the_left() {
-        let zones = row_zones(0.0, 100.0, 150.0, 10.0);
+        let zones = row_zones(0.0, 100.0, 150.0, 75.0, 10.0);
         assert_eq!(zones.centre, (0.0, 150.0));
         assert_eq!(zones.left, (0.0, 0.0));
         assert_eq!(zones.right.0, zones.right.1);

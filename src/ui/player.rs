@@ -759,8 +759,8 @@ fn control_bar<Next>(
     // Swallow clicks on the bar's background so they don't reach the Prompter.
     ui.interact(bar, ui.scope_id().with("controls-bg"), egui::Sense::click());
     let inner = egui::Rect::from_min_max(
-        bar.min + egui::vec2(14.0, 6.0),
-        bar.max - egui::vec2(20.0, 6.0),
+        bar.min + egui::vec2(BAR_INSET, 6.0),
+        bar.max - egui::vec2(BAR_INSET, 6.0),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -808,10 +808,12 @@ fn control_bar<Next>(
         egui::Sense::hover(),
     );
     let groups = fit_groups(row.width(), ROW_GAP, group_widths);
+    let widths = group_widths(groups);
     let zones = row_zones(
         row.left(),
         row.right(),
-        group_widths(groups).centre,
+        widths.centre,
+        widths.anchor,
         ROW_GAP,
     );
     let zone = |ui: &mut egui::Ui, (from, to): (f32, f32), layout: egui::Layout| {
@@ -848,6 +850,9 @@ fn control_bar<Next>(
     }
 }
 
+/// Side padding of the control bar, equal on both sides so the row's middle is the
+/// window's middle.
+const BAR_INSET: f32 = 20.0;
 /// Gap kept clear on each side of the centred play controls.
 const ROW_GAP: f32 = 14.0;
 const CONTROL_SPACING: f32 = 6.0;
@@ -870,10 +875,14 @@ fn group_widths(groups: ControlGroups) -> GroupWidths {
     if groups.speed_label {
         left.push(SPEED_LABEL);
     }
-    let mut centre = vec![ICON_BUTTON, ICON_BUTTON, PLAY_BUTTON, ICON_BUTTON];
-    if groups.paragraphs {
-        centre.extend([ICON_BUTTON, ICON_BUTTON]);
-    }
+    // Before Play: top, previous topic and maybe back a paragraph. After it: maybe
+    // forward a paragraph, and next topic.
+    let before: f32 = if groups.paragraphs { 3.0 } else { 2.0 };
+    let after: f32 = before - 1.0;
+    let mut centre = vec![ICON_BUTTON; before as usize];
+    centre.push(PLAY_BUTTON);
+    centre.extend(vec![ICON_BUTTON; after as usize]);
+    let anchor = before * (ICON_BUTTON + CONTROL_SPACING) + PLAY_BUTTON / 2.0;
     let mut right = vec![PILL_WIDTH, PILL_WIDTH];
     if groups.look {
         right.extend([
@@ -889,6 +898,7 @@ fn group_widths(groups: ControlGroups) -> GroupWidths {
         left: row_width(&left),
         centre: row_width(&centre),
         right: row_width(&right),
+        anchor,
     }
 }
 
@@ -1328,12 +1338,15 @@ mod tests {
 
     #[test]
     fn at_the_default_size_every_control_fits_with_play_centred() {
-        let row = DEFAULT_SIZE[0] - 34.0;
+        let row = DEFAULT_SIZE[0] - 2.0 * BAR_INSET;
         let groups = fit_groups(row, ROW_GAP, group_widths);
         assert_eq!(groups, ControlGroups::ALL);
-        let zones = row_zones(0.0, row, group_widths(groups).centre, ROW_GAP);
-        let middle = (zones.centre.0 + zones.centre.1) / 2.0;
-        assert_eq!(middle, row / 2.0);
+        let widths = group_widths(groups);
+        let zones = row_zones(0.0, row, widths.centre, widths.anchor, ROW_GAP);
+        let play_middle = zones.centre.0 + widths.anchor;
+        assert_eq!(play_middle, row / 2.0);
+        // Play's middle really is `anchor` in: three 32 px buttons and gaps before it.
+        assert_eq!(widths.anchor, 3.0 * (32.0 + 6.0) + 22.0);
     }
 
     #[test]
