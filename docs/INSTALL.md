@@ -24,6 +24,13 @@ warning: use **Open Anyway** as above.
 
 Ordinary hotkeys such as ⌃⌥Space need no permission.
 
+### Building the app yourself
+
+From a checkout, `scripts/package-macos.sh` builds `target/macos/Teleprompter.app` and
+`target/macos/Teleprompter-<version>.dmg` (ad-hoc signed, for your own Mac). Drag the app
+to Applications from the DMG. Because it isn't signed with a Developer ID, the first launch
+needs right-click › **Open**. `--icon` re-renders the icon from `assets/icon/teleprompter.svg`.
+
 ## Windows (Windows 10 or 11, 64-bit)
 
 1. Download `Teleprompter-…-windows-x64.zip`, right-click it and choose **Extract All**.

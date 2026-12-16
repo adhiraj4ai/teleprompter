@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A2C33"/>
+      <stop offset="1" stop-color="#121317"/>
+    </linearGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="230" x2="0" y2="764">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.15"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS-style tile: 824 px square with a soft shadow inside the 1024 canvas -->
+  <rect x="100" y="112" width="824" height="824" rx="185" fill="#000" opacity="0.35"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <!-- scrolling script lines, brightest at the reading line -->
+  <g fill="url(#fade)">
+    <rect x="250" y="250" width="440" height="44" rx="22"/>
+    <rect x="250" y="340" width="524" height="44" rx="22"/>
+    <rect x="250" y="610" width="500" height="44" rx="22"/>
+    <rect x="250" y="700" width="380" height="44" rx="22"/>
+  </g>
+  <!-- the reading line -->
+  <rect x="190" y="470" width="644" height="84" rx="42" fill="#FF8A1F" opacity="0.22"/>
+  <rect x="250" y="490" width="560" height="44" rx="22" fill="#FFFFFF"/>
+  <path d="M168 470 L222 512 L168 554 Z" fill="#FF8A1F"/>
+  <rect x="244" y="574" width="572" height="8" rx="4" fill="#FF8A1F"/>
+</svg>
