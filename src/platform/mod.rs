@@ -3,9 +3,11 @@
 mod capability;
 #[cfg(target_os = "macos")]
 mod macos;
+mod screens;
 mod share_test;
 
 pub use capability::{FIRST_EXCLUDING_WINDOWS_BUILD, Os, SHARE_TIP, ShareSafety};
+pub use screens::screens;
 pub use share_test::{
     NoShareTest, ShareTestError, ShareTestOutcome, ShareTestResult, ShareTester, describe,
 };

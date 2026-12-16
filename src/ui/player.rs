@@ -9,6 +9,7 @@ use eframe::egui;
 use crate::hotkeys::Bindings;
 use crate::reading::{Jump, Phase, Reading, SpeedLevel};
 use crate::script::{ScriptDocument, SectionTopic};
+use crate::settings::camera::camera_strip;
 use crate::settings::{
     Appearance, MouseActions, Placement, Point, Size, WindowFrame, WindowLayout,
 };
@@ -43,6 +44,7 @@ pub struct PlayerView<'a, Next> {
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
+    pub clicker: &'a crate::settings::clicker::Clicker,
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
@@ -141,6 +143,8 @@ pub struct Player {
     settings_always_on_top: Option<bool>,
     passthrough: Option<bool>,
     placement: Option<Placement>,
+    /// The window's size before it was docked under the camera, to go back to.
+    size_before_camera: Option<egui::Vec2>,
     dragging: bool,
     started: bool,
     /// A text field in any of the windows had the keyboard last frame.
@@ -229,11 +233,13 @@ impl Player {
         set_title(&ctx, view.document);
         self.typing = ctx.egui_wants_keyboard_input();
         super::hotkeys::capture_keys(&ctx, &mut out.actions);
+        super::clicker::capture_keys(&ctx, &mut out.actions);
         editor::shortcuts(&ctx, &mut out.actions);
         editor::dropped_files(&ctx, &mut out.actions);
         self.popup_shortcuts(&ctx);
         // Before any widget runs, so a focused button never also takes Space or an arrow.
-        playback_keys(&ctx, &mut out.actions);
+        let escape_closes = self.popups.any_open();
+        playback_keys(&ctx, view.clicker, escape_closes, &mut out.actions);
         self.sync_window(&ctx, &view, &mut out.prompter.events);
 
         let choice_in_script = self.popups.script
@@ -441,6 +447,7 @@ impl Player {
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,
+                clicker: view.clicker,
                 share: view.share,
             };
             let mut close_settings = false;
@@ -455,6 +462,9 @@ impl Player {
                     self.settings_always_on_top = Some(view.appearance.always_on_top);
                 }
                 self.typing |= popup_ctx.egui_wants_keyboard_input();
+                // Key capture for hotkeys and clicker keys happens where the keys arrive.
+                super::hotkeys::capture_keys(&popup_ctx, actions);
+                super::clicker::capture_keys(&popup_ctx, actions);
                 self.popup_shortcuts(&popup_ctx);
                 popup_title_bar(ui, "Settings");
                 let frame = egui::Frame::new()
@@ -559,7 +569,8 @@ impl Player {
             "Menu: open, save, share tips, quit",
         ));
         super::menu::popup(&menu).show(|ui| {
-            editor::main_menu(ui, view.recent, view.share, &mut out.actions);
+            let under_camera = view.appearance.placement == Placement::UnderCamera;
+            editor::main_menu(ui, view.recent, view.share, under_camera, &mut out.actions);
         });
         let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")
             .label("Topics")
@@ -650,10 +661,31 @@ impl Player {
             height: monitor.y,
         };
         if self.placement != Some(appearance.placement) && !self.dragging {
-            let window = Size {
+            if appearance.placement == Placement::UnderCamera
+                && let Some(strip) = camera_strip(&crate::platform::screens())
+            {
+                self.size_before_camera.get_or_insert(outer.size());
+                let size = egui::vec2(strip.size.width, strip.size.height);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                    strip.at.x, strip.at.y,
+                )));
+                self.placement = Some(Placement::UnderCamera);
+                return;
+            }
+            let mut window = Size {
                 width: outer.width(),
                 height: outer.height(),
             };
+            if appearance.placement != Placement::UnderCamera
+                && let Some(size) = self.size_before_camera.take()
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                window = Size {
+                    width: size.x,
+                    height: size.y,
+                };
+            }
             let placement = appearance.placement.on_screen_or_default(monitor, window);
             let at = placement.position(monitor, window);
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(at.x, at.y)));
@@ -1185,7 +1217,12 @@ fn playback_action(shift: bool, key: egui::Key) -> Option<EditorAction> {
 /// button, say) can't act on them too, and a stray focus is dropped so arrows don't walk
 /// it around the controls. Only a text field in this window keeps its keys; the Script
 /// editor lives in its own window, so it only ever sees keys typed there.
-fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
+fn playback_keys(
+    ctx: &egui::Context,
+    clicker: &crate::settings::clicker::Clicker,
+    escape_closes: bool,
+    actions: &mut Vec<EditorAction>,
+) {
     use egui::{Key, KeyboardShortcut, Modifiers};
     ctx.input_mut(|input| {
         for (key, action) in [
@@ -1198,6 +1235,9 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
                 actions.push(action);
             }
         }
+        if input.consume_shortcut(&super::menu::keys::UNDER_CAMERA) {
+            actions.push(EditorAction::ToggleUnderCamera);
+        }
     });
     if ctx.text_edit_focused() {
         return;
@@ -1205,6 +1245,11 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     if let Some(id) = ctx.memory(|m| m.focused()) {
         ctx.memory_mut(|m| m.surrender_focus(id));
     }
+    ctx.input_mut(|input| {
+        for action in super::clicker::take_actions(input, clicker, escape_closes) {
+            actions.push(EditorAction::Clicker(action));
+        }
+    });
     ctx.input_mut(|input| {
         let keys = [
             Key::Space,
@@ -1396,7 +1441,7 @@ mod tests {
         for input in [egui::RawInput::default(), space_press()] {
             let mut output = ctx.run_ui(input, |ui| {
                 let mut actions = Vec::new();
-                playback_keys(ui.ctx(), &mut actions);
+                playback_keys(ui.ctx(), &Default::default(), false, &mut actions);
                 let button = ui.add(egui::Button::new("Next"));
                 let field = ui.add(egui::TextEdit::singleline(&mut text));
                 let focus = if focus_text { field.id } else { button.id };

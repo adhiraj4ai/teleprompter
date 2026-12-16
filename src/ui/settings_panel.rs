@@ -52,6 +52,7 @@ pub struct SettingsView<'a> {
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
+    pub clicker: &'a crate::settings::clicker::Clicker,
     pub share: ShareView,
 }
 
@@ -77,7 +78,10 @@ pub fn popup(
             SettingsTab::Look => look(ui, view.appearance, view.hotkeys, actions),
             SettingsTab::Reading => reading(ui, view, actions),
             SettingsTab::Mouse => mouse(ui, view.mouse, actions),
-            SettingsTab::Hotkeys => super::hotkeys::controls(ui, view.hotkeys, actions),
+            SettingsTab::Hotkeys => {
+                super::hotkeys::controls(ui, view.hotkeys, actions);
+                super::clicker::controls(ui, view.clicker, actions);
+            }
             SettingsTab::Share => share(ui, view.share, actions),
         });
 }

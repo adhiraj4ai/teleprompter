@@ -2,6 +2,8 @@
 //! dependency. Loading and saving live in [`crate::persist`].
 
 mod appearance;
+pub mod camera;
+pub mod clicker;
 mod mouse;
 mod placement;
 mod recent;
@@ -32,6 +34,8 @@ pub struct Settings {
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
+    /// Presentation clicker keys, used while the app is in front.
+    pub clicker: clicker::Clicker,
 }
 
 impl Default for Settings {
@@ -44,6 +48,7 @@ impl Default for Settings {
             resume_on_focus: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
+            clicker: clicker::Clicker::default(),
         }
     }
 }

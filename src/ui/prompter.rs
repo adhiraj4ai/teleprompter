@@ -12,7 +12,6 @@ use super::layout::{Content, Placed, ScriptLayout, TextStyle};
 use super::theme;
 
 /// The Reading line sits this far down the Prompter.
-const READING_LINE_FRACTION: f32 = 0.4;
 pub(super) const MARGIN: f32 = 32.0;
 /// Room left at the top for the title bar, so the share badge sits under it.
 const TOP_INSET: f32 = 40.0;
@@ -98,7 +97,7 @@ impl Stage {
         self.last_end_offset = output.end_offset;
         self.last_anchors = output.anchors.clone();
 
-        let line_y = reading_line_y(rect);
+        let line_y = reading_line_y(rect, appearance.placement.reading_line_fraction());
         if view.document.blocks().is_empty() {
             paint_empty_hint(ui.painter(), rect);
         }
@@ -154,8 +153,8 @@ impl Stage {
 }
 
 /// Where the Reading line sits in a Prompter of `rect`.
-pub fn reading_line_y(rect: egui::Rect) -> f32 {
-    rect.top() + rect.height() * READING_LINE_FRACTION
+pub fn reading_line_y(rect: egui::Rect, fraction: f32) -> f32 {
+    rect.top() + rect.height() * fraction
 }
 
 fn paint_empty_hint(painter: &egui::Painter, rect: egui::Rect) {

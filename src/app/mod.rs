@@ -98,6 +98,7 @@ fn touches_the_reading(action: &EditorAction) -> bool {
             | EditorAction::Seek(_)
             | EditorAction::GoToSection(_)
             | EditorAction::Jump(_)
+            | EditorAction::Clicker(_)
             | EditorAction::Resume
             | EditorAction::TextChanged
             | EditorAction::New
@@ -218,6 +219,7 @@ pub struct TeleprompterApp {
     appearance: Appearance,
     mouse: MouseActions,
     hotkeys: Bindings,
+    clicker: crate::settings::clicker::Clicker,
     player: Player,
     prompter_visible: bool,
     /// From the Prompter window's last layout.
@@ -253,6 +255,8 @@ pub struct TeleprompterApp {
     resume_on_focus: bool,
     /// Whether, and since when, none of the app's windows has had focus.
     blur: BlurWatch,
+    /// Where the Prompter was before it was docked under the camera.
+    placement_before_camera: Option<Placement>,
 }
 
 impl TeleprompterApp {
@@ -283,6 +287,7 @@ impl TeleprompterApp {
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
+            clicker: launch.clicker,
             player: Player::with_layout(state.layout),
             prompter_visible: true,
             end_offset: 0.0,
@@ -306,6 +311,7 @@ impl TeleprompterApp {
             menu: None,
             focus_frames: 0,
             blur: BlurWatch::default(),
+            placement_before_camera: None,
         }
     }
 
@@ -323,6 +329,7 @@ impl TeleprompterApp {
             resume_on_focus: self.resume_on_focus,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
+            clicker: self.clicker.clone(),
         }
     }
 
@@ -604,7 +611,22 @@ impl TeleprompterApp {
                 self.appearance.font_size = self.appearance.font_size.smaller()
             }
             EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
-            EditorAction::SetAppearance(appearance) => self.appearance = appearance,
+            EditorAction::SetAppearance(appearance) => {
+                let docking = appearance.placement == Placement::UnderCamera;
+                if docking && self.appearance.placement != Placement::UnderCamera {
+                    self.placement_before_camera = Some(self.appearance.placement);
+                }
+                self.appearance = appearance;
+            }
+            EditorAction::ToggleUnderCamera => self.toggle_under_camera(),
+            EditorAction::Clicker(action) => self.clicker_action(action),
+            EditorAction::SetClicker(clicker) => self.clicker = clicker,
+            EditorAction::SetClickerKey(action, key) => {
+                let reserved = crate::ui::clicker::reserved();
+                if let Err(err) = self.clicker.set_custom(action, key, &reserved) {
+                    self.notices.error(err.to_string());
+                }
+            }
             EditorAction::SetMouse(mouse) => self.mouse = mouse,
             EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
             EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
@@ -808,6 +830,34 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// What a clicker button does.
+    fn clicker_action(&mut self, action: crate::settings::clicker::ClickerAction) {
+        use crate::settings::clicker::ClickerAction as A;
+        match action {
+            A::NextParagraph => self.handle(EditorAction::Jump(Jump::NextParagraph)),
+            A::PreviousParagraph => self.handle(EditorAction::Jump(Jump::PreviousParagraph)),
+            A::PlayPause => self.handle(EditorAction::TogglePlay),
+            A::Pause => self.reading.pause(),
+            A::Resume => self.reading.play(),
+            A::PlayFromTop => {
+                self.reading.jump(Jump::Top, &self.anchors, self.end_offset);
+                self.reading.play();
+            }
+        }
+    }
+
+    /// Docks the Prompter under the camera, or puts it back where it was before.
+    fn toggle_under_camera(&mut self) {
+        self.appearance.placement = if self.appearance.placement == Placement::UnderCamera {
+            self.placement_before_camera
+                .take()
+                .unwrap_or(Placement::TopCenter)
+        } else {
+            self.placement_before_camera = Some(self.appearance.placement);
+            Placement::UnderCamera
+        };
+    }
+
     /// Pauses the Reading once the presenter has clicked into another app.
     fn watch_focus(&mut self, ctx: &egui::Context) {
         let focused = |id| ctx.input_for(id, |i| i.viewport().focused) == Some(true);
@@ -878,6 +928,7 @@ impl TeleprompterApp {
             preview_available: self.document.format() == crate::script::ScriptFormat::Markdown,
             mirror: self.appearance.mirror,
             always_on_top: self.appearance.always_on_top,
+            under_camera: self.appearance.placement == Placement::UnderCamera,
             typing: self.player.typing(),
             recent: self.state.recent.paths().to_vec(),
         };
@@ -936,6 +987,7 @@ impl eframe::App for TeleprompterApp {
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
+            clicker: &self.clicker,
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
             visible: self.prompter_visible,
