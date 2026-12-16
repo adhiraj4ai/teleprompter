@@ -66,6 +66,57 @@ impl ControlGroups {
     }
 }
 
+/// Keeps the current topic in view in the topics list: reports a topic to scroll to
+/// only when the Reading moves into a different one, so the presenter can still
+/// scroll the list by hand in between.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TopicFollower {
+    last: Option<usize>,
+}
+
+impl TopicFollower {
+    pub fn update(&mut self, current: Option<usize>) -> Option<usize> {
+        if current == self.last {
+            return None;
+        }
+        self.last = current;
+        current
+    }
+}
+
+/// Where a topic sits relative to the Reading line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TopicState {
+    /// Already read.
+    Done,
+    /// The Reading line is in it; the fraction (0.0 to 1.0) says how far through.
+    Current(f32),
+    Ahead,
+}
+
+/// The state of topic `index`, given where each topic starts, where the Script ends and
+/// where the Reading line is (all as scroll offsets).
+pub fn topic_state(starts: &[f32], end_offset: f32, offset: f32, index: usize) -> TopicState {
+    let Some(&start) = starts.get(index) else {
+        return TopicState::Ahead;
+    };
+    let current = starts.iter().rposition(|&s| s <= offset + 1.0);
+    match current {
+        Some(c) if c > index => TopicState::Done,
+        Some(c) if c == index => {
+            let stop = starts.get(index + 1).copied().unwrap_or(end_offset);
+            let length = stop - start;
+            let fraction = if length > 0.0 {
+                ((offset - start) / length).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            TopicState::Current(fraction)
+        }
+        _ => TopicState::Ahead,
+    }
+}
+
 /// Seconds as "m:ss", or "h:mm:ss" past an hour.
 pub fn format_duration(seconds: f32) -> String {
     let total = seconds.max(0.0).round() as u64;
@@ -130,5 +181,34 @@ mod tests {
         assert_eq!(format_duration(65.4), "1:05");
         assert_eq!(format_duration(3725.0), "1:02:05");
         assert_eq!(format_duration(-3.0), "0:00");
+    }
+
+    #[test]
+    fn the_follower_reports_a_topic_only_when_it_changes() {
+        let mut follower = TopicFollower::default();
+        assert_eq!(follower.update(None), None);
+        assert_eq!(follower.update(Some(0)), Some(0));
+        assert_eq!(follower.update(Some(0)), None);
+        assert_eq!(follower.update(Some(2)), Some(2));
+        assert_eq!(follower.update(None), None);
+        assert_eq!(follower.update(Some(2)), Some(2));
+    }
+
+    #[test]
+    fn topics_are_done_current_or_ahead_with_progress_through_the_current_one() {
+        let starts = [100.0, 300.0];
+        assert_eq!(topic_state(&starts, 600.0, 0.0, 0), TopicState::Ahead);
+        assert_eq!(
+            topic_state(&starts, 600.0, 200.0, 0),
+            TopicState::Current(0.5)
+        );
+        assert_eq!(topic_state(&starts, 600.0, 200.0, 1), TopicState::Ahead);
+        assert_eq!(topic_state(&starts, 600.0, 450.0, 0), TopicState::Done);
+        // The last topic runs to the end of the Script.
+        assert_eq!(
+            topic_state(&starts, 600.0, 450.0, 1),
+            TopicState::Current(0.5)
+        );
+        assert_eq!(topic_state(&starts, 600.0, 450.0, 5), TopicState::Ahead);
     }
 }

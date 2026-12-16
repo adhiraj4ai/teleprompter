@@ -11,7 +11,9 @@ use crate::reading::{Jump, Phase, Reading, SpeedLevel};
 use crate::script::{ScriptDocument, SectionTopic};
 use crate::settings::{Appearance, MouseActions, Placement, Point, Size};
 
-use super::chrome::{ChromeFade, ControlGroups, Popups, format_duration};
+use super::chrome::{
+    ChromeFade, ControlGroups, Popups, TopicFollower, TopicState, format_duration, topic_state,
+};
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
 use super::notices::Notices;
 use super::prompter::{LINK_COLOR, PrompterEvent, PrompterOutput, PrompterView, Stage};
@@ -71,6 +73,7 @@ pub fn settings_viewport_id() -> egui::ViewportId {
 pub struct Player {
     popups: Popups,
     show_topics: bool,
+    topic_follower: TopicFollower,
     settings_tab: SettingsTab,
     fade: ChromeFade,
     stage: Stage,
@@ -183,10 +186,12 @@ impl Player {
                             rect.bottom() - CONTROLS_HEIGHT * alpha,
                         ),
                     );
+                    let reveal = self.topic_follower.update(view.current_section);
                     topics_nav(
                         ui,
                         topics_rect,
                         &mut self.show_topics,
+                        reveal,
                         &view,
                         &mut out.actions,
                     );
@@ -510,6 +515,7 @@ fn topics_nav<Next>(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     show_topics: &mut bool,
+    reveal: Option<usize>,
     view: &PlayerView<'_, Next>,
     actions: &mut Vec<EditorAction>,
 ) {
@@ -573,7 +579,14 @@ fn topics_nav<Next>(
             ui.spacing_mut().item_spacing.y = 3.0;
             let row_width = ui.available_width();
             for (index, topic) in view.topics.iter().enumerate() {
-                let selected = view.current_section == Some(index);
+                let state = topic_state(
+                    view.section_offsets,
+                    view.end_offset,
+                    view.reading.offset(),
+                    index,
+                );
+                let selected =
+                    matches!(state, TopicState::Current(_)) || view.current_section == Some(index);
                 let indent = f32::from(topic.level.saturating_sub(min_level).min(3)) * 10.0;
                 let (row_rect, response) =
                     ui.allocate_exact_size(egui::vec2(row_width, 26.0), egui::Sense::click());
@@ -585,6 +598,20 @@ fn topics_nav<Next>(
                         egui::vec2(3.0, row_rect.height() - 8.0),
                     );
                     ui.painter().rect_filled(bar, 1.5, ACCENT);
+                    if let TopicState::Current(fraction) = state {
+                        // How far through this topic the Reading line is.
+                        let track = egui::Rect::from_min_max(
+                            egui::pos2(row_rect.left() + 10.0, row_rect.bottom() - 3.0),
+                            egui::pos2(row_rect.right() - 6.0, row_rect.bottom() - 1.0),
+                        );
+                        ui.painter()
+                            .rect_filled(track, 1.0, egui::Color32::from_white_alpha(30));
+                        let done = egui::Rect::from_min_max(
+                            track.min,
+                            egui::pos2(track.left() + track.width() * fraction, track.bottom()),
+                        );
+                        ui.painter().rect_filled(done, 1.0, ACCENT);
+                    }
                 } else if response.hovered() {
                     ui.painter()
                         .rect_filled(row_rect, 5.0, egui::Color32::from_white_alpha(14));
@@ -593,9 +620,15 @@ fn topics_nav<Next>(
                     egui::Color32::WHITE
                 } else if response.hovered() {
                     egui::Color32::from_gray(235)
+                } else if state == TopicState::Done {
+                    // Already read: quieter, so what's ahead stands out.
+                    egui::Color32::from_gray(125)
                 } else {
                     egui::Color32::from_gray(190)
                 };
+                if reveal == Some(index) {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
                 let label_text = truncate(&topic.title, 24);
                 let text_pos = egui::pos2(row_rect.left() + 10.0 + indent, row_rect.center().y);
                 ui.painter()
