@@ -14,27 +14,25 @@ use crate::settings::{
 };
 
 use super::chrome::{
-    ChromeFade, ControlGroups, Popups, TopicFollower, TopicState, format_duration, row_zones,
-    topic_state,
+    ChromeFade, ControlGroups, GroupWidths, Popups, TopicFollower, TopicState, fit_groups,
+    format_duration, row_zones, topic_state,
 };
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
+use super::icons::{self, Icon};
 use super::notices::Notices;
-use super::prompter::{LINK_COLOR, PrompterEvent, PrompterOutput, PrompterView, Stage};
+use super::prompter::{PrompterEvent, PrompterOutput, PrompterView, Stage};
 use super::settings_panel::{self, SettingsTab, SettingsView};
+use super::theme::{self, ACCENT};
+use super::widgets::{
+    self, ICON_BUTTON, ICON_GLYPH, IconButton, PLAY_BUTTON, PillToggle, PlayButton, ThinSlider,
+};
 
 const TITLE_HEIGHT: f32 = 40.0;
 const CONTROLS_HEIGHT: f32 = 86.0;
-const BAR_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(16, 17, 21, 232);
 const TOPICS_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(12, 13, 18, 195);
-const POPUP_FILL: egui::Color32 = egui::Color32::from_rgb(24, 25, 30);
-const ACCENT: egui::Color32 = LINK_COLOR;
 const GRIP_SIZE: f32 = 16.0;
-/// Sizes in the control bar's lower row, so the play controls can be centred exactly.
-const ICON_SIZE: f32 = 28.0;
-const PLAY_SIZE: f32 = 38.0;
-const CONTROL_SPACING: f32 = 6.0;
 /// The window's size on first launch: a strip under the webcam.
-pub const DEFAULT_SIZE: [f32; 2] = [960.0, 340.0];
+pub const DEFAULT_SIZE: [f32; 2] = [980.0, 340.0];
 pub const MIN_SIZE: [f32; 2] = [480.0, 220.0];
 
 /// Read-only state the window draws.
@@ -316,6 +314,12 @@ impl Player {
             if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma)) {
                 self.popups.settings = !self.popups.settings;
             }
+            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::T)) {
+                self.show_topics = !self.show_topics;
+            }
+            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::M)) {
+                minimise(ctx);
+            }
         });
         let typing = ctx.egui_wants_keyboard_input();
         if !typing && ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -363,7 +367,7 @@ impl Player {
                 editor::dropped_files(&popup_ctx, actions);
                 self.popup_shortcuts(&popup_ctx);
                 let frame = egui::Frame::new()
-                    .fill(POPUP_FILL)
+                    .fill(theme::POPUP_FILL)
                     .inner_margin(egui::Margin::same(14));
                 egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                     editor::script_popup(
@@ -416,7 +420,7 @@ impl Player {
                 }
                 self.popup_shortcuts(&popup_ctx);
                 let frame = egui::Frame::new()
-                    .fill(POPUP_FILL)
+                    .fill(theme::POPUP_FILL)
                     .inner_margin(egui::Margin::same(14));
                 egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                     settings_panel::popup(ui, &mut self.settings_tab, &settings, actions);
@@ -483,28 +487,26 @@ impl Player {
                 sw: 0,
                 se: 0,
             },
-            BAR_FILL,
+            theme::BAR_FILL,
         );
         let ui = &mut child;
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
 
-        ui.menu_button(egui::RichText::new("☰").size(16.0), |ui| {
+        let menu = ui.add(IconButton::new(
+            Icon::Menu,
+            "Menu: open, save, share tips, quit",
+        ));
+        egui::Popup::menu(&menu).show(|ui| {
             editor::main_menu(ui, view.recent, view.share, &mut out.actions);
-        })
-        .response
-        .on_hover_text("Menu");
-
-        ui.add(
-            egui::Button::new("📑 Topics")
-                .selected(self.show_topics)
-                .min_size(egui::vec2(0.0, 26.0)),
-        )
-        .on_hover_text("Show or hide topic navigation")
-        .clicked()
-        .then(|| self.show_topics = !self.show_topics);
-
-        ui.separator();
+        });
+        let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")
+            .label("Topics")
+            .selected(self.show_topics);
+        if ui.add(topics).clicked() {
+            self.show_topics = !self.show_topics;
+        }
+        widgets::divider(ui, DIVIDER);
 
         let dirty = if view.document.is_dirty() { "● " } else { "" };
         ui.label(
@@ -512,43 +514,43 @@ impl Player {
                 .strong()
                 .color(egui::Color32::from_gray(225)),
         );
-        let (icon, colour) = settings_panel::share_badge(view.share.safety);
-        ui.colored_label(colour, icon).on_hover_text(format!(
+        // Share safety as a small status dot: green, amber or red.
+        let (_, colour) = settings_panel::share_badge(view.share.safety);
+        let (dot, response) =
+            ui.allocate_exact_size(egui::vec2(16.0, ICON_BUTTON), egui::Sense::hover());
+        ui.painter().circle_filled(dot.center(), 4.5, colour);
+        ui.painter().circle_stroke(
+            dot.center(),
+            7.0,
+            egui::Stroke::new(1.0, colour.gamma_multiply(0.4)),
+        );
+        response.on_hover_text(format!(
             "{}\n{}",
             view.share.safety.label(),
             view.share.safety.explanation()
         ));
-
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if icon_button(ui, "×", "Quit", 18.0).clicked() {
+            if ui.add(IconButton::new(Icon::Close, "Quit (⌘Q)")).clicked() {
                 out.actions.push(EditorAction::Quit);
             }
-            if icon_button(ui, "–", "Minimise", 16.0).clicked() {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            }
-            ui.separator();
             if ui
-                .add(
-                    egui::Button::new("⚙ Settings")
-                        .selected(self.popups.settings)
-                        .min_size(egui::vec2(0.0, 26.0)),
-                )
-                .on_hover_text("Settings (⌘,)")
+                .add(IconButton::new(Icon::Minimise, "Minimise (⌘M)"))
                 .clicked()
             {
+                minimise(ui.ctx());
+            }
+            widgets::divider(ui, DIVIDER);
+            let settings = IconButton::new(Icon::Settings, "Settings (⌘,)")
+                .label("Settings")
+                .selected(self.popups.settings);
+            if ui.add(settings).clicked() {
                 self.popups.settings = !self.popups.settings;
             }
-            if ui
-                .add(
-                    egui::Button::new("✏ Script")
-                        .selected(self.popups.script)
-                        .min_size(egui::vec2(0.0, 26.0)),
-                )
-                .on_hover_text("Open or edit the Script (⌘E)")
-                .clicked()
-            {
+            let script = IconButton::new(Icon::Script, "Open or edit the Script (⌘E)")
+                .label("Script")
+                .selected(self.popups.script);
+            if ui.add(script).clicked() {
                 self.popups.script = !self.popups.script;
             }
         });
@@ -757,8 +759,8 @@ fn control_bar<Next>(
     // Swallow clicks on the bar's background so they don't reach the Prompter.
     ui.interact(bar, ui.scope_id().with("controls-bg"), egui::Sense::click());
     let inner = egui::Rect::from_min_max(
-        bar.min + egui::vec2(14.0, 8.0),
-        bar.max - egui::vec2(20.0, 8.0),
+        bar.min + egui::vec2(14.0, 6.0),
+        bar.max - egui::vec2(20.0, 6.0),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -774,10 +776,9 @@ fn control_bar<Next>(
             sw: 10,
             se: 10,
         },
-        BAR_FILL,
+        theme::BAR_FILL,
     );
     let ui = &mut child;
-    let groups = ControlGroups::for_width(bar.width());
     let reading = view.reading;
     let font = view.appearance.font_size.points();
 
@@ -801,18 +802,17 @@ fn control_bar<Next>(
         },
     );
 
-    ui.add_space(4.0);
-
     // Lower row: speed on the left, play controls in the exact middle, look on the right.
     let (row, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), PLAY_SIZE),
+        egui::vec2(ui.available_width(), PLAY_BUTTON),
         egui::Sense::hover(),
     );
+    let groups = fit_groups(row.width(), ROW_GAP, group_widths);
     let zones = row_zones(
         row.left(),
         row.right(),
-        transport_width(groups.paragraphs),
-        16.0,
+        group_widths(groups).centre,
+        ROW_GAP,
     );
     let zone = |ui: &mut egui::Ui, (from, to): (f32, f32), layout: egui::Layout| {
         let rect = egui::Rect::from_x_y_ranges(from..=to, row.y_range());
@@ -834,8 +834,6 @@ fn control_bar<Next>(
         zones.centre,
         egui::Layout::left_to_right(egui::Align::Center),
     );
-    // No padding, so each button is exactly its minimum size and the measured width holds.
-    centre.spacing_mut().button_padding = egui::Vec2::ZERO;
     transport(&mut centre, reading.phase(), groups, actions);
 
     let mut right = zone(
@@ -845,17 +843,53 @@ fn control_bar<Next>(
     );
     toggles(&mut right, view.appearance, reading, actions);
     if groups.look {
-        right.separator();
+        widgets::divider(&mut right, DIVIDER);
         look(&mut right, view.appearance, actions);
     }
 }
 
-/// Width of the play controls: the round Play button, the topic jumps and, when they
-/// fit, the paragraph steps, with the spacing between them.
-fn transport_width(paragraphs: bool) -> f32 {
-    let icons: u8 = if paragraphs { 4 } else { 2 };
-    let gaps = f32::from(icons);
-    PLAY_SIZE + f32::from(icons) * ICON_SIZE + gaps * CONTROL_SPACING
+/// Gap kept clear on each side of the centred play controls.
+const ROW_GAP: f32 = 14.0;
+const CONTROL_SPACING: f32 = 6.0;
+const DIVIDER: f32 = 12.0;
+const SPEED_SLIDER: f32 = 90.0;
+const SPEED_LABEL: f32 = 64.0;
+const TRANSPARENCY_SLIDER: f32 = 58.0;
+const FONT_LABEL: f32 = 26.0;
+const PILL_WIDTH: f32 = 56.0;
+
+/// Total width of items laid side by side with [`CONTROL_SPACING`] between them.
+fn row_width(items: &[f32]) -> f32 {
+    items.iter().sum::<f32>() + CONTROL_SPACING * items.len().saturating_sub(1) as f32
+}
+
+/// How wide each group of the lower row is. Every widget in it has a fixed size, so this
+/// is exact, and the play controls can be centred without measuring a frame first.
+fn group_widths(groups: ControlGroups) -> GroupWidths {
+    let mut left = vec![ICON_BUTTON, SPEED_SLIDER, ICON_BUTTON];
+    if groups.speed_label {
+        left.push(SPEED_LABEL);
+    }
+    let mut centre = vec![ICON_BUTTON, ICON_BUTTON, PLAY_BUTTON, ICON_BUTTON];
+    if groups.paragraphs {
+        centre.extend([ICON_BUTTON, ICON_BUTTON]);
+    }
+    let mut right = vec![PILL_WIDTH, PILL_WIDTH];
+    if groups.look {
+        right.extend([
+            DIVIDER,
+            ICON_BUTTON,
+            FONT_LABEL,
+            ICON_BUTTON,
+            ICON_GLYPH,
+            TRANSPARENCY_SLIDER,
+        ]);
+    }
+    GroupWidths {
+        left: row_width(&left),
+        centre: row_width(&centre),
+        right: row_width(&right),
+    }
 }
 
 fn transport(
@@ -864,93 +898,95 @@ fn transport(
     groups: ControlGroups,
     actions: &mut Vec<EditorAction>,
 ) {
-    if icon_button(ui, "⏪", "Previous Topic", 17.0).clicked() {
+    let button = |ui: &mut egui::Ui, icon, tip| ui.add(IconButton::new(icon, tip)).clicked();
+    if button(ui, Icon::SkipToStart, "Back to the top (Home)") {
+        actions.push(EditorAction::Jump(Jump::Top));
+    }
+    if button(ui, Icon::PreviousSection, "Previous topic (⇧←)") {
         actions.push(EditorAction::Jump(Jump::PreviousSection));
     }
-    if groups.paragraphs && icon_button(ui, "‹", "Back a paragraph (←)", 20.0).clicked() {
+    if groups.paragraphs && button(ui, Icon::PreviousParagraph, "Back a paragraph (←)") {
         actions.push(EditorAction::Jump(Jump::PreviousParagraph));
     }
-    let (icon, tip) = match phase {
-        Phase::Playing | Phase::Countdown { .. } => ("⏸", "Pause (Space)"),
-        Phase::Idle | Phase::Paused | Phase::Finished => ("▶", "Play (Space)"),
+    let playing = matches!(phase, Phase::Playing | Phase::Countdown { .. });
+    let tip = if playing {
+        "Pause (Space)"
+    } else {
+        "Play (Space)"
     };
-    let play = egui::Button::new(
-        egui::RichText::new(icon)
-            .size(20.0)
-            .color(egui::Color32::BLACK),
-    )
-    .fill(ACCENT)
-    .corner_radius(PLAY_SIZE / 2.0)
-    .min_size(egui::vec2(PLAY_SIZE, PLAY_SIZE));
-    if ui.add(play).on_hover_text(tip).clicked() {
+    if ui.add(PlayButton::new(playing, tip)).clicked() {
         actions.push(EditorAction::TogglePlay);
     }
-    if groups.paragraphs && icon_button(ui, "›", "Forward a paragraph (→)", 20.0).clicked() {
+    if groups.paragraphs && button(ui, Icon::NextParagraph, "Forward a paragraph (→)") {
         actions.push(EditorAction::Jump(Jump::NextParagraph));
     }
-    if icon_button(ui, "⏩", "Next Topic", 17.0).clicked() {
+    if button(ui, Icon::NextSection, "Next topic (⇧→)") {
         actions.push(EditorAction::Jump(Jump::NextSection));
     }
 }
 
 fn speed(ui: &mut egui::Ui, reading: &Reading, label: bool, actions: &mut Vec<EditorAction>) {
-    if icon_button(ui, "⏮", "Back to the top", 15.0).clicked() {
-        actions.push(EditorAction::Jump(Jump::Top));
-    }
-    if icon_button(ui, "−", "Slower (↓)", 18.0).clicked() {
+    if ui.add(IconButton::new(Icon::Minus, "Slower (↓)")).clicked() {
         actions.push(EditorAction::Slower);
     }
-    let mut level = reading.speed().get();
-    let slider = egui::Slider::new(&mut level, SpeedLevel::MIN..=SpeedLevel::MAX)
-        .show_value(false)
-        .trailing_fill(true);
-    ui.spacing_mut().slider_width = if label { 90.0 } else { 64.0 };
-    if ui.add(slider).on_hover_text("Scroll speed").changed() {
-        actions.push(EditorAction::SetSpeed(level));
+    let mut level = f32::from(reading.speed().get());
+    let range = f32::from(SpeedLevel::MIN)..=f32::from(SpeedLevel::MAX);
+    let slider = ThinSlider::new(&mut level, range, SPEED_SLIDER, "Scroll speed (↑/↓)").step(1.0);
+    if ui.add(slider).changed() {
+        actions.push(EditorAction::SetSpeed(level as u8));
     }
-    if icon_button(ui, "+", "Faster (↑)", 18.0).clicked() {
+    if ui.add(IconButton::new(Icon::Plus, "Faster (↑)")).clicked() {
         actions.push(EditorAction::Faster);
     }
     if label {
-        ui.label(
-            egui::RichText::new(format!("Speed {level:>2}"))
-                .monospace()
-                .color(egui::Color32::from_gray(200)),
-        );
+        fixed_label(ui, SPEED_LABEL, &format!("Speed {}", reading.speed().get()));
     }
 }
 
-/// Transparency and font size, right in the bar.
+/// Transparency and font size, right in the bar (laid out right to left).
 fn look(ui: &mut egui::Ui, appearance: &Appearance, actions: &mut Vec<EditorAction>) {
-    if icon_button(ui, "A+", "Larger text (⌘+)", 14.0).clicked() {
+    if ui
+        .add(IconButton::new(Icon::Plus, "Larger text (⌘+)"))
+        .clicked()
+    {
         actions.push(EditorAction::FontLarger);
     }
-    ui.label(
-        egui::RichText::new(format!("{:>3.0}", appearance.font_size.points()))
-            .monospace()
-            .color(egui::Color32::from_gray(200)),
+    fixed_label(
+        ui,
+        FONT_LABEL,
+        &format!("{:.0}", appearance.font_size.points()),
     )
     .on_hover_text("Font size (⌘0 resets)");
-    if icon_button(ui, "A−", "Smaller text (⌘−)", 13.0).clicked() {
+    if ui
+        .add(IconButton::new(Icon::Minus, "Smaller text (⌘−)"))
+        .clicked()
+    {
         actions.push(EditorAction::FontSmaller);
     }
-    ui.separator();
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ICON_GLYPH, ICON_BUTTON), egui::Sense::hover());
+    let glyph = egui::Rect::from_center_size(rect.center(), egui::vec2(ICON_GLYPH, ICON_GLYPH));
+    icons::paint(
+        ui.painter(),
+        Icon::Transparency,
+        glyph,
+        egui::Color32::from_white_alpha(170),
+    );
     let mut percent = appearance.transparency * 100.0;
-    ui.spacing_mut().slider_width = 80.0;
-    let slider = egui::Slider::new(&mut percent, 0.0..=100.0)
-        .show_value(false)
-        .trailing_fill(true);
+    let tip = format!("Transparency {percent:.0}%: how much of the screen behind shows through");
     if ui
-        .add(slider)
-        .on_hover_text(format!("Transparency {percent:.0}%"))
+        .add(ThinSlider::new(
+            &mut percent,
+            0.0..=100.0,
+            TRANSPARENCY_SLIDER,
+            &tip,
+        ))
         .changed()
     {
         let mut edited = appearance.clone();
         edited.set_transparency(percent / 100.0);
         actions.push(EditorAction::SetAppearance(edited));
     }
-    ui.label(egui::RichText::new("◐").size(16.0))
-        .on_hover_text("Transparency: how much of the screen behind shows through");
 }
 
 fn toggles(
@@ -960,33 +996,41 @@ fn toggles(
     actions: &mut Vec<EditorAction>,
 ) {
     let mut mirror = appearance.mirror;
-    if ui
-        .add(
-            egui::Button::new("⇋")
-                .selected(mirror)
-                .min_size(egui::vec2(28.0, 26.0)),
-        )
-        .on_hover_text("Mirror the text")
-        .clicked()
-    {
-        mirror = !mirror;
+    let pill = PillToggle::new(
+        &mut mirror,
+        "Mirror",
+        "Mirror the text, for beam-splitter glass",
+        PILL_WIDTH,
+    );
+    if ui.add(pill).changed() {
         let mut edited = appearance.clone();
         edited.mirror = mirror;
         actions.push(EditorAction::SetAppearance(edited));
     }
     let mut countdown = reading.countdown_enabled();
-    if ui
-        .add(
-            egui::Button::new("3·2·1")
-                .selected(countdown)
-                .min_size(egui::vec2(44.0, 26.0)),
-        )
-        .on_hover_text("Countdown before the Script moves")
-        .clicked()
-    {
-        countdown = !countdown;
+    let pill = PillToggle::new(
+        &mut countdown,
+        "3·2·1",
+        "Countdown before the Script moves",
+        PILL_WIDTH,
+    );
+    if ui.add(pill).changed() {
         actions.push(EditorAction::SetCountdown(countdown));
     }
+}
+
+/// A label in a box of fixed width, so the row's width never depends on the text.
+fn fixed_label(ui: &mut egui::Ui, width: f32, text: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, ICON_BUTTON), egui::Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::monospace(12.5),
+        egui::Color32::from_gray(205),
+    );
+    response
 }
 
 /// A slim progress bar with a tick at each Section. Returns where it was clicked or
@@ -997,42 +1041,45 @@ fn scrub_bar<Next>(ui: &mut egui::Ui, width: f32, view: &PlayerView<'_, Next>) -
     let track = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 4.0));
     let hovered = response.hovered() || response.dragged();
     let painter = ui.painter();
-    painter.rect_filled(track, 2.0, egui::Color32::from_white_alpha(50));
+    painter.rect_filled(track, 2.0, egui::Color32::from_white_alpha(46));
     let progress = view.reading.progress(view.end_offset);
     let filled = egui::Rect::from_min_max(
         track.min,
         egui::pos2(track.left() + track.width() * progress, track.bottom()),
     );
-    painter.rect_filled(filled, 2.0, ACCENT);
+    painter.rect_filled(filled, 2.0, theme::ACCENT);
     if view.end_offset > 0.0 {
         for &start in view.section_offsets {
-            let x = track.left() + track.width() * (start / view.end_offset).clamp(0.0, 1.0);
+            let fraction = (start / view.end_offset).clamp(0.0, 1.0);
+            let x = track.left() + track.width() * fraction;
+            let color = if fraction <= progress {
+                theme::ACCENT_DARK
+            } else {
+                egui::Color32::from_white_alpha(150)
+            };
             painter.vline(
                 x,
                 track.top() - 3.0..=track.bottom() + 3.0,
-                egui::Stroke::new(2.0, egui::Color32::from_white_alpha(160)),
+                egui::Stroke::new(2.0, color),
             );
         }
     }
-    let knob = egui::pos2(track.left() + track.width() * progress, track.center().y);
-    painter.circle_filled(knob, if hovered { 7.0 } else { 5.0 }, egui::Color32::WHITE);
+    let knob = egui::pos2(filled.right(), track.center().y);
+    if hovered {
+        painter.circle_filled(knob, 11.0, theme::ACCENT_TINT);
+    }
+    painter.circle_filled(knob, if hovered { 7.0 } else { 5.5 }, egui::Color32::WHITE);
+    painter.circle_stroke(
+        knob,
+        if hovered { 7.0 } else { 5.5 },
+        egui::Stroke::new(1.5, theme::ACCENT),
+    );
     let response = response.on_hover_text("Click or drag to move through the Script");
     if response.clicked() || response.dragged() {
         let x = response.interact_pointer_pos()?.x;
         return Some(((x - track.left()) / track.width()).clamp(0.0, 1.0));
     }
     None
-}
-
-fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str, size: f32) -> egui::Response {
-    let button = egui::Button::new(
-        egui::RichText::new(icon)
-            .size(size)
-            .color(egui::Color32::from_gray(230)),
-    )
-    .frame(false)
-    .min_size(egui::vec2(ICON_SIZE, ICON_SIZE));
-    ui.add(button).on_hover_text(tip)
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -1044,16 +1091,19 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-/// What a plain key press does over the Prompter: Space plays or pauses, ←/→ move a
-/// paragraph, ↑/↓ change speed.
-fn playback_action(key: egui::Key) -> Option<EditorAction> {
+/// What a key press does over the Prompter: Space plays or pauses, ←/→ move a
+/// paragraph, ⇧←/⇧→ a topic, ↑/↓ change speed and Home goes back to the top.
+fn playback_action(shift: bool, key: egui::Key) -> Option<EditorAction> {
     use egui::Key;
-    Some(match key {
-        Key::Space => EditorAction::TogglePlay,
-        Key::ArrowLeft => EditorAction::Jump(Jump::PreviousParagraph),
-        Key::ArrowRight => EditorAction::Jump(Jump::NextParagraph),
-        Key::ArrowUp => EditorAction::Faster,
-        Key::ArrowDown => EditorAction::Slower,
+    Some(match (shift, key) {
+        (false, Key::Space) => EditorAction::TogglePlay,
+        (false, Key::ArrowLeft) => EditorAction::Jump(Jump::PreviousParagraph),
+        (false, Key::ArrowRight) => EditorAction::Jump(Jump::NextParagraph),
+        (true, Key::ArrowLeft) => EditorAction::Jump(Jump::PreviousSection),
+        (true, Key::ArrowRight) => EditorAction::Jump(Jump::NextSection),
+        (false, Key::ArrowUp) => EditorAction::Faster,
+        (false, Key::ArrowDown) => EditorAction::Slower,
+        (false, Key::Home) => EditorAction::Jump(Jump::Top),
         _ => return None,
     })
 }
@@ -1085,20 +1135,36 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
         ctx.memory_mut(|m| m.surrender_focus(id));
     }
     ctx.input_mut(|input| {
-        for key in [
+        let keys = [
             Key::Space,
             Key::ArrowLeft,
             Key::ArrowRight,
             Key::ArrowUp,
             Key::ArrowDown,
-        ] {
-            if input.consume_key(Modifiers::NONE, key)
-                && let Some(action) = playback_action(key)
-            {
-                actions.push(action);
+            Key::Home,
+        ];
+        for shift in [true, false] {
+            let modifiers = if shift {
+                Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            };
+            for key in keys {
+                if let Some(action) = playback_action(shift, key)
+                    && input.consume_key(modifiers, key)
+                {
+                    actions.push(action);
+                }
             }
         }
     });
+}
+
+fn minimise(ctx: &egui::Context) {
+    ctx.send_viewport_cmd_to(
+        egui::ViewportId::ROOT,
+        egui::ViewportCommand::Minimized(true),
+    );
 }
 
 /// Mouse movement, clicks or keys this frame.
@@ -1177,11 +1243,18 @@ pub fn install_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
-        style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
+        // Orange throughout: selections, focus rings, links, slider fills, pressed widgets.
+        style.visuals.selection.bg_fill = theme::ACCENT_DARK.gamma_multiply(0.7);
+        style.visuals.selection.stroke = egui::Stroke::new(1.5, ACCENT);
+        style.visuals.hyperlink_color = ACCENT;
+        style.visuals.widgets.active.bg_fill = theme::ACCENT_DARK;
+        style.visuals.widgets.active.weak_bg_fill = theme::ACCENT_DARK;
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
+        style.visuals.slider_trailing_fill = true;
         style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
         style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
         style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
-        style.visuals.panel_fill = POPUP_FILL;
+        style.visuals.panel_fill = theme::POPUP_FILL;
     });
 }
 
@@ -1238,28 +1311,74 @@ mod tests {
     }
 
     #[test]
-    fn the_play_controls_width_counts_every_button_and_gap() {
-        // Play, two topic jumps, two paragraph steps, four gaps.
-        assert_eq!(transport_width(true), 38.0 + 4.0 * 28.0 + 4.0 * 6.0);
-        assert_eq!(transport_width(false), 38.0 + 2.0 * 28.0 + 2.0 * 6.0);
+    fn group_widths_count_every_control_and_gap() {
+        let all = group_widths(ControlGroups::ALL);
+        // Top, previous topic, back, Play, forward, next topic: five gaps.
+        assert_eq!(all.centre, 44.0 + 5.0 * 32.0 + 5.0 * 6.0);
+        // −, slider, +, readout: three gaps.
+        assert_eq!(all.left, 32.0 + 90.0 + 32.0 + 64.0 + 3.0 * 6.0);
+        let fewest = group_widths(ControlGroups {
+            paragraphs: false,
+            look: false,
+            speed_label: false,
+        });
+        assert_eq!(fewest.centre, 44.0 + 3.0 * 32.0 + 3.0 * 6.0);
+        assert_eq!(fewest.right, 2.0 * 56.0 + 6.0);
+    }
+
+    #[test]
+    fn at_the_default_size_every_control_fits_with_play_centred() {
+        let row = DEFAULT_SIZE[0] - 34.0;
+        let groups = fit_groups(row, ROW_GAP, group_widths);
+        assert_eq!(groups, ControlGroups::ALL);
+        let zones = row_zones(0.0, row, group_widths(groups).centre, ROW_GAP);
+        let middle = (zones.centre.0 + zones.centre.1) / 2.0;
+        assert_eq!(middle, row / 2.0);
     }
 
     #[test]
     fn plain_keys_drive_playback_and_others_do_nothing() {
         use egui::Key;
-        assert_eq!(playback_action(Key::Space), Some(EditorAction::TogglePlay));
         assert_eq!(
-            playback_action(Key::ArrowLeft),
+            playback_action(false, Key::Space),
+            Some(EditorAction::TogglePlay)
+        );
+        assert_eq!(
+            playback_action(false, Key::ArrowLeft),
             Some(EditorAction::Jump(Jump::PreviousParagraph))
         );
         assert_eq!(
-            playback_action(Key::ArrowRight),
+            playback_action(false, Key::ArrowRight),
             Some(EditorAction::Jump(Jump::NextParagraph))
         );
-        assert_eq!(playback_action(Key::ArrowUp), Some(EditorAction::Faster));
-        assert_eq!(playback_action(Key::ArrowDown), Some(EditorAction::Slower));
-        assert_eq!(playback_action(Key::A), None);
-        assert_eq!(playback_action(Key::Enter), None);
+        assert_eq!(
+            playback_action(false, Key::ArrowUp),
+            Some(EditorAction::Faster)
+        );
+        assert_eq!(
+            playback_action(false, Key::ArrowDown),
+            Some(EditorAction::Slower)
+        );
+        assert_eq!(
+            playback_action(false, Key::Home),
+            Some(EditorAction::Jump(Jump::Top))
+        );
+        assert_eq!(playback_action(false, Key::A), None);
+        assert_eq!(playback_action(false, Key::Enter), None);
+    }
+
+    #[test]
+    fn shift_arrows_jump_by_topic() {
+        use egui::Key;
+        assert_eq!(
+            playback_action(true, Key::ArrowLeft),
+            Some(EditorAction::Jump(Jump::PreviousSection))
+        );
+        assert_eq!(
+            playback_action(true, Key::ArrowRight),
+            Some(EditorAction::Jump(Jump::NextSection))
+        );
+        assert_eq!(playback_action(true, Key::Space), None);
     }
 
     #[test]

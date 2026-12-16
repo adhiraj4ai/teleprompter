@@ -277,6 +277,10 @@ pub fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
             KeyboardShortcut::new(Modifiers::COMMAND, Key::N),
             EditorAction::New,
         ),
+        (
+            KeyboardShortcut::new(Modifiers::COMMAND, Key::Q),
+            EditorAction::Quit,
+        ),
     ];
     ctx.input_mut(|input| {
         for (shortcut, action) in table {

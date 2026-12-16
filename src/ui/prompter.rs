@@ -9,14 +9,13 @@ use crate::script::ScriptDocument;
 use crate::settings::{Appearance, MouseInput, Point, WheelNotches};
 
 use super::layout::{Content, Placed, ScriptLayout, TextStyle};
+use super::theme;
 
 /// The Reading line sits this far down the Prompter.
 const READING_LINE_FRACTION: f32 = 0.4;
 const MARGIN: f32 = 32.0;
 /// Room left at the top for the title bar, so the share badge sits under it.
 const TOP_INSET: f32 = 40.0;
-pub const CUE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 92, 138);
-pub const LINK_COLOR: egui::Color32 = egui::Color32::from_rgb(143, 211, 255);
 
 /// Something the presenter did in the Prompter window.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,8 +83,8 @@ impl Stage {
         let style = TextStyle {
             font_size,
             color: egui::Color32::from_rgb(r, g, b),
-            cue_color: CUE_COLOR,
-            link_color: LINK_COLOR,
+            cue_color: theme::CUE,
+            link_color: theme::ACCENT,
         };
         let layout = ScriptLayout::build(
             ui.ctx(),
@@ -300,7 +299,7 @@ fn mirrored(ctx: &egui::Context, shapes: Vec<egui::Shape>, clip: egui::Rect) -> 
 }
 
 fn paint_reading_line(painter: &egui::Painter, rect: egui::Rect, line_y: f32) {
-    let stroke = egui::Stroke::new(2.0, LINK_COLOR);
+    let stroke = egui::Stroke::new(2.0, theme::ACCENT);
     painter.hline(rect.x_range(), line_y, stroke);
     let tip = egui::pos2(rect.left() + MARGIN * 0.75, line_y);
     let arrow = vec![
@@ -310,7 +309,7 @@ fn paint_reading_line(painter: &egui::Painter, rect: egui::Rect, line_y: f32) {
     ];
     painter.add(egui::Shape::convex_polygon(
         arrow,
-        CUE_COLOR,
+        theme::ACCENT,
         egui::Stroke::NONE,
     ));
 }

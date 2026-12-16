@@ -47,26 +47,61 @@ impl ChromeFade {
     }
 }
 
-/// Which optional groups of the control bar fit at a given width. Play, Section jumps,
-/// speed and the scrub bar always show; the rest drops out as the window narrows.
+/// Which optional controls the bar shows. Play, topic jumps, speed and the scrub bar
+/// always show; the rest drops out when the window is too narrow for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlGroups {
-    /// Back / forward a paragraph.
+    /// Back / forward a paragraph, in the centre group.
     pub paragraphs: bool,
-    /// Transparency and font size.
+    /// Transparency and font size, in the right group.
     pub look: bool,
-    /// The "Speed 5" readout beside the speed slider.
+    /// The "Speed 5" readout, in the left group.
     pub speed_label: bool,
 }
 
 impl ControlGroups {
-    pub fn for_width(width: f32) -> Self {
-        Self {
-            paragraphs: width >= 600.0,
-            look: width >= 900.0,
-            speed_label: width >= 700.0,
+    pub const ALL: Self = Self {
+        paragraphs: true,
+        look: true,
+        speed_label: true,
+    };
+}
+
+/// How wide each part of the lower row is for some choice of [`ControlGroups`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroupWidths {
+    pub left: f32,
+    pub centre: f32,
+    pub right: f32,
+}
+
+/// Picks the controls that fit a row `row_width` wide with the centre group exactly in
+/// the middle and `gap` kept clear beside it. Optional controls drop in this order until
+/// both side groups fit beside the centre: look, then the speed readout, then the
+/// paragraph steps (which narrows the centre itself).
+pub fn fit_groups(
+    row_width: f32,
+    gap: f32,
+    widths: impl Fn(ControlGroups) -> GroupWidths,
+) -> ControlGroups {
+    let drops: [fn(&mut ControlGroups); 3] = [
+        |g| g.look = false,
+        |g| g.speed_label = false,
+        |g| g.paragraphs = false,
+    ];
+    let mut groups = ControlGroups::ALL;
+    for drop in drops {
+        if fits(row_width, gap, widths(groups)) {
+            return groups;
         }
+        drop(&mut groups);
     }
+    groups
+}
+
+fn fits(row_width: f32, gap: f32, widths: GroupWidths) -> bool {
+    let zones = row_zones(0.0, row_width, widths.centre, gap);
+    zones.left.1 - zones.left.0 >= widths.left && zones.right.1 - zones.right.0 >= widths.right
 }
 
 /// The three parts of the control bar's lower row, as x ranges: speed on the left, the
@@ -191,14 +226,33 @@ mod tests {
         assert_eq!(fade.fades_in(100.0, true, SCRIPT), None);
     }
 
+    /// Widths like the real bar's: look is the widest optional group.
+    fn sample_widths(g: ControlGroups) -> GroupWidths {
+        GroupWidths {
+            left: 160.0 + if g.speed_label { 70.0 } else { 0.0 },
+            centre: 140.0 + if g.paragraphs { 76.0 } else { 0.0 },
+            right: 150.0 + if g.look { 230.0 } else { 0.0 },
+        }
+    }
+
     #[test]
-    fn narrow_windows_drop_the_optional_controls_first() {
-        let narrow = ControlGroups::for_width(500.0);
-        assert!(!narrow.paragraphs && !narrow.look && !narrow.speed_label);
-        let middle = ControlGroups::for_width(750.0);
-        assert!(middle.paragraphs && middle.speed_label && !middle.look);
-        let wide = ControlGroups::for_width(960.0);
-        assert!(wide.paragraphs && wide.speed_label && wide.look);
+    fn wide_rows_keep_every_control() {
+        assert_eq!(fit_groups(1100.0, 16.0, sample_widths), ControlGroups::ALL);
+    }
+
+    #[test]
+    fn side_groups_that_would_overlap_the_centre_drop_in_order() {
+        // Look goes first...
+        let g = fit_groups(900.0, 16.0, sample_widths);
+        assert!(!g.look && g.speed_label && g.paragraphs);
+        // ...then the speed readout...
+        let g = fit_groups(640.0, 16.0, sample_widths);
+        assert!(!g.look && !g.speed_label && g.paragraphs);
+        // ...then the paragraph steps.
+        let g = fit_groups(520.0, 16.0, sample_widths);
+        assert!(!g.look && !g.speed_label && !g.paragraphs);
+        // Nothing left to drop: the smallest set, even if it still doesn't fit.
+        assert_eq!(fit_groups(100.0, 16.0, sample_widths), g);
     }
 
     #[test]
