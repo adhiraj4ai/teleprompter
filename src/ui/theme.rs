@@ -19,6 +19,51 @@ pub const BAR_FILL: Color32 = Color32::from_rgba_premultiplied(16, 17, 21, 232);
 /// Pop-up window backgrounds.
 pub const POPUP_FILL: Color32 = Color32::from_rgb(24, 25, 30);
 
+/// Sets egui's look for every window from these colours, so stock widgets (buttons,
+/// checkboxes, combo boxes, sliders, text fields, links) match the custom ones.
+pub fn install(ctx: &eframe::egui::Context) {
+    use eframe::egui::{CornerRadius, Stroke, Visuals, vec2};
+    ctx.set_visuals(Visuals::dark());
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = vec2(8.0, 6.0);
+        style.spacing.button_padding = vec2(10.0, 5.0);
+        style.spacing.interact_size.y = 26.0;
+        let v = &mut style.visuals;
+        v.panel_fill = POPUP_FILL;
+        v.window_fill = POPUP_FILL;
+        v.extreme_bg_color = Color32::from_rgb(16, 17, 21);
+        v.hyperlink_color = ACCENT;
+        v.selection.bg_fill = ACCENT_DARK.gamma_multiply(0.7);
+        v.selection.stroke = Stroke::new(1.5, ACCENT);
+        v.text_edit_bg_color = Some(Color32::from_rgb(16, 17, 21));
+        v.slider_trailing_fill = true;
+        v.handle_shape = eframe::egui::style::HandleShape::Circle;
+        let radius = CornerRadius::same(8);
+        for widget in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            widget.corner_radius = radius;
+        }
+        v.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(14);
+        v.widgets.inactive.bg_fill = Color32::from_white_alpha(28);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(24));
+        v.widgets.hovered.weak_bg_fill = ACCENT_TINT;
+        v.widgets.hovered.bg_fill = ACCENT_TINT;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5, Color32::WHITE);
+        v.widgets.active.weak_bg_fill = ACCENT_DARK;
+        v.widgets.active.bg_fill = ACCENT_DARK;
+        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+        v.widgets.active.fg_stroke = Stroke::new(1.5, ON_ACCENT);
+        v.widgets.open.weak_bg_fill = ACCENT_TINT;
+        v.widgets.open.bg_stroke = Stroke::new(1.0, ACCENT);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +75,17 @@ mod tests {
         assert_eq!(a, 38);
         let scale = |c: u8| (u16::from(c) * 38 / 255) as u8;
         assert_eq!([r, g, b], [scale(0xFF), scale(0x8A), scale(0x1F)]);
+    }
+
+    #[test]
+    fn stock_widgets_take_the_orange_accent() {
+        let ctx = eframe::egui::Context::default();
+        install(&ctx);
+        let style = ctx.style_of(eframe::egui::Theme::Dark);
+        assert_eq!(style.visuals.hyperlink_color, ACCENT);
+        assert_eq!(style.visuals.selection.stroke.color, ACCENT);
+        assert_eq!(style.visuals.widgets.active.bg_fill, ACCENT_DARK);
+        assert_eq!(style.visuals.widgets.hovered.bg_stroke.color, ACCENT);
     }
 
     /// Cues and the accent must stay easy to tell apart.

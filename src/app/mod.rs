@@ -53,7 +53,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
             // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             crate::ui::fonts::install(&cc.egui_ctx);
-            player::install_style(&cc.egui_ctx);
+            crate::ui::theme::install(&cc.egui_ctx);
             let store: Box<dyn Store> = match FileStore::in_config_dir() {
                 Some(store) => Box::new(store),
                 None => Box::new(NullStore),

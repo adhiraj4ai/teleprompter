@@ -11,6 +11,7 @@ use crate::settings::{
 };
 
 use super::editor::{EditorAction, ShareView};
+use super::widgets::{Switch, Tab, ThinSlider};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -60,7 +61,9 @@ pub fn popup(
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
         for option in SettingsTab::ALL {
-            ui.selectable_value(tab, option, option.label());
+            if ui.add(Tab::new(*tab == option, option.label())).clicked() {
+                *tab = option;
+            }
         }
     });
     ui.separator();
@@ -88,14 +91,21 @@ fn look(
         .show(ui, |ui| {
             ui.label("Font size");
             let mut points = edited.font_size.points();
-            ui.add(egui::Slider::new(&mut points, FontSize::MIN..=FontSize::MAX).suffix(" pt"));
+            ui.horizontal(|ui| {
+                let range = FontSize::MIN..=FontSize::MAX;
+                ui.add(ThinSlider::new(&mut points, range, 180.0, "Font size (⌘+ / ⌘−)").step(1.0));
+                ui.label(format!("{points:.0} pt"));
+            });
             edited.font_size = FontSize::new(points);
             ui.end_row();
 
             ui.label("Transparency");
             let mut percent = edited.transparency * 100.0;
-            ui.add(egui::Slider::new(&mut percent, 0.0..=100.0).suffix(" %"))
-                .on_hover_text("How much of the screen behind shows through. Text stays solid.");
+            ui.horizontal(|ui| {
+                let tip = "How much of the screen behind shows through. Text stays solid.";
+                ui.add(ThinSlider::new(&mut percent, 0.0..=100.0, 180.0, tip).step(1.0));
+                ui.label(format!("{percent:.0} %"));
+            });
             edited.set_transparency(percent / 100.0);
             ui.end_row();
 
@@ -118,15 +128,15 @@ fn look(
             ui.end_row();
         });
     ui.add_space(6.0);
-    ui.checkbox(&mut edited.always_on_top, "Always on top");
-    ui.checkbox(
+    ui.add(Switch::new(&mut edited.always_on_top, "Always on top"));
+    ui.add(Switch::new(
         &mut edited.mirror,
         "Mirror the text (for beam-splitter glass)",
-    );
+    ));
     let toggle = hotkeys
         .get(HotkeyAction::ToggleClickThrough)
         .map_or_else(|| "its hotkey".to_owned(), |b| b.label());
-    ui.checkbox(&mut edited.click_through, "Click-through")
+    ui.add(Switch::new(&mut edited.click_through, "Click-through"))
         .on_hover_text(format!(
             "The window ignores the mouse once pop-ups are closed. Press {toggle} to get it back."
         ));
@@ -141,21 +151,24 @@ fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>
         .spacing([12.0, 10.0])
         .show(ui, |ui| {
             ui.label("Scroll speed");
-            let mut level = reading.speed().get();
-            if ui
-                .add(egui::Slider::new(
-                    &mut level,
-                    SpeedLevel::MIN..=SpeedLevel::MAX,
-                ))
-                .changed()
-            {
-                actions.push(EditorAction::SetSpeed(level));
-            }
+            let mut level = f32::from(reading.speed().get());
+            ui.horizontal(|ui| {
+                let range = f32::from(SpeedLevel::MIN)..=f32::from(SpeedLevel::MAX);
+                let slider =
+                    ThinSlider::new(&mut level, range, 180.0, "Scroll speed (↑/↓)").step(1.0);
+                if ui.add(slider).changed() {
+                    actions.push(EditorAction::SetSpeed(level as u8));
+                }
+                ui.label(format!("{level:.0}"));
+            });
             ui.end_row();
         });
     let mut countdown = reading.countdown_enabled();
     if ui
-        .checkbox(&mut countdown, "3-2-1 Countdown before the Script moves")
+        .add(Switch::new(
+            &mut countdown,
+            "3-2-1 Countdown before the Script moves",
+        ))
         .changed()
     {
         actions.push(EditorAction::SetCountdown(countdown));
@@ -164,7 +177,8 @@ fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>
     ui.label(
         egui::RichText::new(
             "Keys while the Prompter has focus: Space plays or pauses, ←/→ move a \
-             paragraph, ↑/↓ change speed, ⌘+/⌘− change the font size.",
+             paragraph, ⇧←/⇧→ a topic, Home goes to the top, ↑/↓ change speed, \
+             ⌘+/⌘− change the font size.",
         )
         .weak(),
     );

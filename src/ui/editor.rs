@@ -7,6 +7,9 @@ use eframe::egui;
 use crate::hotkeys::{Binding, HotkeyAction};
 use crate::platform::{SHARE_TIP, ShareSafety};
 use crate::reading::{Jump, SpeedLevel};
+
+use super::icons::Icon;
+use super::widgets::IconButton;
 use crate::script::{ScriptDocument, ScriptStats, stats};
 use crate::settings::{Appearance, MouseActions};
 
@@ -160,42 +163,31 @@ pub fn stats_line(stats: ScriptStats, speed: SpeedLevel) -> String {
 }
 
 fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
-    const BUTTON_HEIGHT: f32 = 26.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-        for (label, tip, action) in [
-            ("🗋 New", "New Script (⌘N)", EditorAction::New),
-            (
-                "📂 Open…",
-                "Open a .md or .txt file (⌘O)",
-                EditorAction::Open,
-            ),
-        ] {
-            if ui
-                .add(egui::Button::new(label).min_size(egui::vec2(0.0, BUTTON_HEIGHT)))
-                .on_hover_text(tip)
-                .clicked()
-            {
-                actions.push(action);
-            }
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let new = IconButton::new(Icon::NewFile, "New Script (⌘N)").label("New");
+        if ui.add(new).clicked() {
+            actions.push(EditorAction::New);
         }
-        ui.add_enabled_ui(!recent.is_empty(), |ui| {
-            ui.menu_button("Recent ▾", |ui| recent_menu(ui, recent, actions));
-        });
+        let open = IconButton::new(Icon::OpenFile, "Open a .md or .txt file (⌘O)").label("Open");
+        if ui.add(open).clicked() {
+            actions.push(EditorAction::Open);
+        }
+        let recent_button = ui.add(
+            IconButton::new(Icon::Recent, "Scripts opened lately")
+                .label("Recent")
+                .enabled(!recent.is_empty()),
+        );
+        egui::Popup::menu(&recent_button).show(|ui| recent_menu(ui, recent, actions));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (label, tip, action) in [
-                ("Save As…", "Save to a new file (⇧⌘S)", EditorAction::SaveAs),
-                ("💾 Save", "Save (⌘S)", EditorAction::Save),
-            ] {
-                if ui
-                    .add(egui::Button::new(label).min_size(egui::vec2(0.0, BUTTON_HEIGHT)))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    actions.push(action);
-                }
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let save_as = IconButton::new(Icon::Save, "Save to a new file (⇧⌘S)").label("Save As…");
+            if ui.add(save_as).clicked() {
+                actions.push(EditorAction::SaveAs);
+            }
+            let save = IconButton::new(Icon::Save, "Save (⌘S)").label("Save");
+            if ui.add(save).clicked() {
+                actions.push(EditorAction::Save);
             }
         });
     });

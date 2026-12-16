@@ -24,6 +24,11 @@ pub enum Icon {
     Script,
     Settings,
     Transparency,
+    /// A new, blank page.
+    NewFile,
+    OpenFile,
+    Save,
+    Recent,
 }
 
 /// Draws `icon` centred in `rect`.
@@ -113,6 +118,72 @@ pub fn paint(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             painter.add(Shape::convex_polygon(half_disc(c, r), color, Stroke::NONE));
             painter.circle_stroke(c, r, Stroke::new(stroke.width * 0.8, color));
         }
+        Icon::NewFile => {
+            // A page with a folded corner.
+            let (l, r, t, b) = (c.x - s * 0.22, c.x + s * 0.22, c.y - s * 0.3, c.y + s * 0.3);
+            let fold = s * 0.14;
+            let outline = vec![
+                pos2(l, t),
+                pos2(r - fold, t),
+                pos2(r, t + fold),
+                pos2(r, b),
+                pos2(l, b),
+                pos2(l, t),
+            ];
+            let thin = Stroke::new(stroke.width * 0.8, color);
+            painter.add(Shape::line(outline, thin));
+            painter.add(Shape::line(
+                vec![
+                    pos2(r - fold, t),
+                    pos2(r - fold, t + fold),
+                    pos2(r, t + fold),
+                ],
+                thin,
+            ));
+        }
+        Icon::OpenFile => {
+            // A folder: a tab on top of a body.
+            let body = Rect::from_min_max(
+                pos2(c.x - s * 0.3, c.y - s * 0.12),
+                pos2(c.x + s * 0.3, c.y + s * 0.26),
+            );
+            let tab = Rect::from_min_max(
+                pos2(c.x - s * 0.3, c.y - s * 0.24),
+                pos2(c.x - s * 0.04, c.y - s * 0.08),
+            );
+            painter.rect_filled(tab, s * 0.04, color);
+            painter.rect_filled(body, s * 0.05, color);
+        }
+        Icon::Save => {
+            // A tray with an arrow coming down into it.
+            let thin = Stroke::new(stroke.width * 0.9, color);
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-s * 0.28, s * 0.06),
+                    c + vec2(-s * 0.28, s * 0.28),
+                    c + vec2(s * 0.28, s * 0.28),
+                    c + vec2(s * 0.28, s * 0.06),
+                ],
+                thin,
+            ));
+            painter.line_segment([c + vec2(0.0, -s * 0.3), c + vec2(0.0, s * 0.08)], thin);
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-s * 0.13, -s * 0.06),
+                    c + vec2(0.0, s * 0.08),
+                    c + vec2(s * 0.13, -s * 0.06),
+                ],
+                thin,
+            ));
+        }
+        Icon::Recent => {
+            let thin = Stroke::new(stroke.width * 0.9, color);
+            painter.circle_stroke(c, s * 0.28, thin);
+            painter.add(Shape::line(
+                vec![c + vec2(0.0, -s * 0.16), c, c + vec2(s * 0.12, s * 0.08)],
+                thin,
+            ));
+        }
     }
 }
 
@@ -187,7 +258,7 @@ fn gear(painter: &Painter, c: Pos2, s: f32, color: Color32, stroke: Stroke) {
 }
 
 /// Every icon, for tests and previews.
-pub const ALL: [Icon; 16] = [
+pub const ALL: [Icon; 20] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipToStart,
@@ -204,6 +275,10 @@ pub const ALL: [Icon; 16] = [
     Icon::Script,
     Icon::Settings,
     Icon::Transparency,
+    Icon::NewFile,
+    Icon::OpenFile,
+    Icon::Save,
+    Icon::Recent,
 ];
 
 #[cfg(test)]

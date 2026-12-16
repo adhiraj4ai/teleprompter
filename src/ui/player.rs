@@ -1247,27 +1247,6 @@ fn notices_overlay(ctx: &egui::Context, notices: &mut Notices) {
         });
 }
 
-/// The look shared by every part of the window: dark, roomy, rounded.
-pub fn install_style(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::dark());
-    ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(8.0, 4.0);
-        // Orange throughout: selections, focus rings, links, slider fills, pressed widgets.
-        style.visuals.selection.bg_fill = theme::ACCENT_DARK.gamma_multiply(0.7);
-        style.visuals.selection.stroke = egui::Stroke::new(1.5, ACCENT);
-        style.visuals.hyperlink_color = ACCENT;
-        style.visuals.widgets.active.bg_fill = theme::ACCENT_DARK;
-        style.visuals.widgets.active.weak_bg_fill = theme::ACCENT_DARK;
-        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
-        style.visuals.slider_trailing_fill = true;
-        style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
-        style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
-        style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
-        style.visuals.panel_fill = theme::POPUP_FILL;
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
