@@ -55,17 +55,18 @@ fn is_bundle_executable(exe: &std::path::Path) -> bool {
     parts.next() == Some("MacOS".as_ref()) && parts.next() == Some("Contents".as_ref())
 }
 
-/// Where the corner logo goes in a window of `window`, below the title strip of
-/// `title_height`: the top-right corner, inside the Prompter's text margin. `None`
-/// when the window is too small to spare the room.
+/// Where the logo goes in a window of `window`: the top-left corner, centred in the
+/// title strip of `title_height`, just before the menu and Topics buttons. It stays
+/// there when the strip fades, inside the Prompter's text margin. `None` when the
+/// window is too small to spare the room.
 pub fn logo_rect(window: egui::Rect, title_height: f32) -> Option<egui::Rect> {
     let needed = LOGO_SIZE + 2.0 * LOGO_MARGIN;
     if window.width() < needed * 6.0 || window.height() < title_height + needed * 2.0 {
         return None;
     }
     let min = egui::pos2(
-        window.right() - LOGO_MARGIN - LOGO_SIZE,
-        window.top() + title_height + LOGO_MARGIN,
+        window.left() + LOGO_MARGIN,
+        window.top() + (title_height - LOGO_SIZE) / 2.0,
     );
     Some(egui::Rect::from_min_size(
         min,
@@ -73,8 +74,8 @@ pub fn logo_rect(window: egui::Rect, title_height: f32) -> Option<egui::Rect> {
     ))
 }
 
-/// Draws the logo in the window's top-right corner, above the Script, whether or not
-/// the controls are showing.
+/// Draws the logo in the window's top-left corner, whether or not the controls are
+/// showing.
 pub fn show_logo(ctx: &egui::Context, window: egui::Rect, title_height: f32) {
     let Some(rect) = logo_rect(window, title_height) else {
         return;
@@ -107,14 +108,14 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_sits_in_the_top_right_below_the_title_strip() {
-        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(980.0, 340.0));
+    fn the_logo_sits_in_the_top_left_centred_in_the_title_strip() {
+        let window = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(980.0, 340.0));
         let rect = logo_rect(window, 40.0).expect("room for it");
-        assert_eq!(rect.right(), 980.0 - LOGO_MARGIN);
-        assert_eq!(rect.top(), 40.0 + LOGO_MARGIN);
+        assert_eq!(rect.left(), LOGO_MARGIN);
+        assert_eq!(rect.center().y, 20.0);
         assert_eq!(rect.width(), LOGO_SIZE);
         // Inside the Prompter's text margin, so it never covers the Script.
-        assert!(980.0 - rect.left() <= super::super::prompter::MARGIN);
+        assert!(rect.right() <= super::super::prompter::MARGIN);
     }
 
     fn alpha_at(png: &[u8], x: u32, y: u32) -> u8 {

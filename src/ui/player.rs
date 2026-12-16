@@ -308,7 +308,8 @@ impl Player {
 
                 if show_topics {
                     let topics_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.left(), rect.top() + TITLE_HEIGHT * alpha),
+                        // Below the logo even when the title strip has faded.
+                        egui::pos2(rect.left(), rect.top() + topics_top(rect, alpha)),
                         egui::pos2(
                             rect.left() + topics_width,
                             rect.bottom() - CONTROLS_HEIGHT * alpha,
@@ -574,6 +575,10 @@ impl Player {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
 
+        // Room for the logo, which is drawn on its own so it stays when the strip fades.
+        if super::brand::logo_rect(window_rect, TITLE_HEIGHT).is_some() {
+            ui.add_space(super::brand::LOGO_SIZE + 4.0);
+        }
         let menu = ui.add(IconButton::new(
             Icon::Menu,
             "Menu: open, save, share tips, quit",
@@ -1320,6 +1325,16 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 /// A Script or Settings window: always opaque, whatever the Prompter's transparency,
 /// with the system title bar's background hidden so the app draws a solid, themed
 /// title strip under the window buttons instead of a see-through one.
+/// How far below the window's top the topics list starts: under the title strip,
+/// or, once it fades, under the logo if there is one.
+fn topics_top(window: egui::Rect, alpha: f32) -> f32 {
+    if super::brand::logo_rect(window, TITLE_HEIGHT).is_some() {
+        TITLE_HEIGHT
+    } else {
+        TITLE_HEIGHT * alpha
+    }
+}
+
 fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
         .with_title(title)
