@@ -1,0 +1,44 @@
+[package]
+name = "teleprompter"
+version = "0.1.0"
+edition = "2024"
+description = "A teleprompter that stays out of your screen share."
+license-file = "LICENSE"
+publish = false
+
+[package.metadata.packager]
+product-name = "Teleprompter"
+identifier = "app.teleprompter.desktop"
+formats = ["app"]
+category = "Productivity"
+out-dir = "target/packager"
+binaries = [{ path = "teleprompter", main = true }]
+# The bundled fonts' licence travels with them.
+resources = ["assets/fonts/OFL.txt"]
+
+[package.metadata.packager.macos]
+# ScreenCaptureKit, used by "Test my share", arrived in macOS 12.3.
+minimum-system-version = "12.3"
+
+[dependencies]
+directories = "6"
+eframe = "0.38"
+egui_extras = { version = "0.38", features = ["file", "image"] }
+global-hotkey = "0.11"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+os_info = { version = "3", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
+rfd = "0.15"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2"
+toml = "0.9"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "block2", "libc"] }

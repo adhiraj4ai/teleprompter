@@ -1,0 +1,1050 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::*;
+use crate::persist::StoreError;
+use crate::reading::{Phase, SpeedLevel};
+use crate::settings::Rgb;
+
+/// Dialogs that answer from a script of canned replies.
+#[derive(Default)]
+struct FakeDialogs {
+    open: RefCell<Vec<Option<PathBuf>>>,
+    save: RefCell<Vec<Option<PathBuf>>>,
+}
+
+impl FakeDialogs {
+    fn opening(path: Option<PathBuf>) -> Self {
+        Self {
+            open: RefCell::new(vec![path]),
+            ..Self::default()
+        }
+    }
+
+    fn saving(path: Option<PathBuf>) -> Self {
+        Self {
+            save: RefCell::new(vec![path]),
+            ..Self::default()
+        }
+    }
+}
+
+impl FileDialogs for FakeDialogs {
+    fn pick_script(&self) -> Option<PathBuf> {
+        self.open.borrow_mut().pop().flatten()
+    }
+
+    fn pick_save_path(&self, _default_name: &str) -> Option<PathBuf> {
+        self.save.borrow_mut().pop().flatten()
+    }
+}
+
+/// What a [`MemoryStore`] holds, shared with the test so it can look inside.
+#[derive(Default)]
+struct Saved {
+    settings: Option<Settings>,
+    state: Option<AppState>,
+    load_notice: Option<String>,
+    fail_saves: bool,
+    saves: usize,
+}
+
+#[derive(Default, Clone)]
+struct MemoryStore(Rc<RefCell<Saved>>);
+
+impl Store for MemoryStore {
+    fn load_settings(&self) -> Loaded<Settings> {
+        let saved = self.0.borrow();
+        Loaded {
+            value: saved.settings.clone().unwrap_or_default(),
+            notice: saved.load_notice.clone(),
+        }
+    }
+
+    fn save_settings(&self, settings: &Settings) -> Result<(), StoreError> {
+        let mut saved = self.0.borrow_mut();
+        saved.saves += 1;
+        if saved.fail_saves {
+            return Err(StoreError::Encode {
+                path: PathBuf::from("settings.toml"),
+                message: "disk full".into(),
+            });
+        }
+        saved.settings = Some(settings.clone());
+        Ok(())
+    }
+
+    fn load_state(&self) -> Loaded<AppState> {
+        Loaded::ok(self.0.borrow().state.clone().unwrap_or_default())
+    }
+
+    fn save_state(&self, state: &AppState) -> Result<(), StoreError> {
+        self.0.borrow_mut().state = Some(state.clone());
+        Ok(())
+    }
+}
+
+fn app(dialogs: FakeDialogs) -> TeleprompterApp {
+    app_with(dialogs, MemoryStore::default())
+}
+
+fn app_with(dialogs: FakeDialogs, store: MemoryStore) -> TeleprompterApp {
+    app_with_hotkeys(dialogs, store, FakeHotkeys::default())
+}
+
+fn app_with_hotkeys(
+    dialogs: FakeDialogs,
+    store: MemoryStore,
+    hotkeys: FakeHotkeys,
+) -> TeleprompterApp {
+    TeleprompterApp::new(Services {
+        dialogs: Box::new(dialogs),
+        store: Box::new(store),
+        hotkeys: Box::new(hotkeys),
+        // A real promise, so the first-launch tip stays out of unrelated tests.
+        share_safety: ShareSafety::Hidden,
+        share_tester: Box::new(crate::platform::NoShareTest),
+    })
+}
+
+/// What a [`FakeHotkeys`] was asked to do, shared with the test.
+#[derive(Default)]
+struct HotkeyLog {
+    registrations: Vec<Bindings>,
+    /// Bindings the "OS" refuses.
+    refuse: Vec<Binding>,
+    pressed: Vec<HotkeyAction>,
+}
+
+#[derive(Default, Clone)]
+struct FakeHotkeys(Rc<RefCell<HotkeyLog>>);
+
+impl HotkeyService for FakeHotkeys {
+    fn register(&mut self, bindings: &Bindings) -> Vec<crate::hotkeys::RegistrationError> {
+        let mut log = self.0.borrow_mut();
+        log.registrations.push(bindings.clone());
+        bindings
+            .bound()
+            .filter(|(_, binding)| log.refuse.contains(binding))
+            .map(|(action, binding)| crate::hotkeys::RegistrationError {
+                action,
+                binding,
+                reason: "taken".into(),
+            })
+            .collect()
+    }
+
+    fn poll(&mut self) -> Vec<HotkeyAction> {
+        std::mem::take(&mut self.0.borrow_mut().pressed)
+    }
+}
+
+fn file(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn opening_a_script_replaces_the_document_and_editor_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.txt", "Hi.");
+    let mut app = app(FakeDialogs::opening(Some(path)));
+
+    app.handle(EditorAction::Open);
+
+    assert_eq!(app.document().display_name(), "talk.txt");
+    assert_eq!(app.edit_buffer, "Hi.");
+    assert!(app.notices().items().is_empty());
+}
+
+#[test]
+fn a_failed_open_becomes_a_notice_and_keeps_the_document() {
+    let mut app = app(FakeDialogs::opening(Some("/nope/missing.txt".into())));
+    app.handle(EditorAction::Open);
+    assert_eq!(app.document().display_name(), "Untitled");
+    assert_eq!(app.notices().items().len(), 1);
+}
+
+#[test]
+fn cancelling_the_dialog_does_nothing() {
+    let mut app = app(FakeDialogs::opening(None));
+    app.handle(EditorAction::Open);
+    assert!(app.notices().items().is_empty());
+}
+
+#[test]
+fn controls_reach_the_reading() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::Faster);
+    app.handle(EditorAction::SetCountdown(false));
+    app.handle(EditorAction::TogglePlay);
+    assert_eq!(app.reading().speed().get(), 6);
+    assert_eq!(app.reading().phase(), Phase::Playing);
+}
+
+#[test]
+fn editing_updates_the_script_and_keeps_the_reading_position() {
+    let mut app = app(FakeDialogs::default());
+    app.edit("First paragraph.");
+    app.reading.seek(30.0, 100.0);
+
+    app.edit("First paragraph, edited.");
+
+    assert_eq!(app.document().text(), "First paragraph, edited.");
+    assert!(app.document().is_dirty());
+    assert_eq!(app.reading().offset(), 30.0);
+}
+
+#[test]
+fn opening_with_unsaved_changes_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = file(&dir, "other.txt", "Other");
+    let mut app = app(FakeDialogs::default());
+    app.edit("unsaved");
+
+    app.handle(EditorAction::OpenPath(other.clone()));
+    assert!(matches!(
+        app.pending(),
+        Some(PendingChoice::UnsavedChanges { .. })
+    ));
+    assert_eq!(app.document().text(), "unsaved");
+
+    app.handle(EditorAction::DiscardThenContinue);
+    assert_eq!(app.document().text(), "Other");
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn cancel_keeps_the_unsaved_script() {
+    let mut app = app(FakeDialogs::default());
+    app.edit("unsaved");
+    app.handle(EditorAction::New);
+    app.handle(EditorAction::CancelChoice);
+    assert_eq!(app.document().text(), "unsaved");
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn save_then_continue_saves_an_untitled_script_via_save_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("new.md");
+    let mut app = app(FakeDialogs::saving(Some(target.clone())));
+    app.edit("# Draft");
+
+    app.handle(EditorAction::New);
+    app.handle(EditorAction::SaveThenContinue);
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Draft");
+    assert_eq!(app.document().display_name(), "Untitled");
+    assert_eq!(app.document().text(), "");
+}
+
+#[test]
+fn cancelling_save_as_during_save_then_continue_does_not_continue() {
+    let mut app = app(FakeDialogs::saving(None));
+    app.edit("keep me");
+    app.handle(EditorAction::New);
+    app.handle(EditorAction::SaveThenContinue);
+    assert_eq!(app.document().text(), "keep me");
+}
+
+#[test]
+fn quit_with_unsaved_changes_waits_for_an_answer() {
+    let mut app = app(FakeDialogs::default());
+    app.edit("unsaved");
+    app.handle(EditorAction::Quit);
+    assert!(!app.quit_confirmed());
+    app.handle(EditorAction::DiscardThenContinue);
+    assert!(app.quit_confirmed());
+}
+
+#[test]
+fn quit_without_changes_is_immediate() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::Quit);
+    assert!(app.quit_confirmed());
+}
+
+#[test]
+fn save_writes_back_to_the_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", "old");
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    app.edit("new");
+
+    app.handle(EditorAction::Save);
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    assert!(!app.document().is_dirty());
+}
+
+#[test]
+fn a_failed_save_is_a_notice() {
+    let mut app = app(FakeDialogs::saving(Some("/no/such/dir/x.md".into())));
+    app.edit("text");
+    app.handle(EditorAction::Save);
+    assert_eq!(app.notices().items().len(), 1);
+    assert!(app.document().is_dirty());
+}
+
+#[test]
+fn unreadable_bytes_offer_a_lossy_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("odd.txt");
+    std::fs::write(&path, [b'a', 0xFF]).unwrap();
+    let mut app = app(FakeDialogs::default());
+
+    app.open_path(&path);
+    assert!(matches!(
+        app.pending(),
+        Some(PendingChoice::OpenLossy { .. })
+    ));
+
+    app.handle(EditorAction::OpenLossy);
+    assert_eq!(app.document().text(), "a\u{FFFD}");
+    assert_eq!(app.notices().items().len(), 1);
+}
+
+#[test]
+fn opening_a_new_script_restarts_the_reading_but_keeps_speed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.txt", "x");
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::Faster);
+    app.reading.seek(50.0, 100.0);
+
+    app.open_path(&path);
+
+    assert_eq!(app.reading().offset(), 0.0);
+    assert_eq!(app.reading().speed().get(), 6);
+}
+
+#[test]
+fn jump_actions_use_the_last_layout() {
+    let mut app = app(FakeDialogs::default());
+    app.anchors = Anchors::new(vec![0.0, 60.0, 120.0], vec![0.0, 120.0]);
+    app.end_offset = 150.0;
+
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    assert_eq!(app.reading().offset(), 120.0);
+    app.handle(EditorAction::Jump(crate::reading::Jump::PreviousParagraph));
+    assert_eq!(app.reading().offset(), 60.0);
+}
+
+#[test]
+fn font_shortcuts_change_the_prompter_font_within_limits() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::FontLarger);
+    assert_eq!(app.appearance().font_size.points(), 44.0);
+    for _ in 0..40 {
+        app.handle_prompter(PrompterEvent::FontSmaller);
+    }
+    assert_eq!(app.appearance().font_size.points(), FontSize::MIN);
+    app.handle_prompter(PrompterEvent::FontReset);
+    assert_eq!(app.appearance().font_size, FontSize::DEFAULT);
+}
+
+#[test]
+fn dragging_the_prompter_makes_a_custom_placement() {
+    let mut app = app(FakeDialogs::default());
+    let point = crate::settings::Point { x: 10.0, y: 20.0 };
+    app.handle_prompter(PrompterEvent::Moved(point));
+    assert_eq!(app.appearance().placement, Placement::Custom(point));
+}
+
+#[test]
+fn appearance_changes_from_the_editor_are_applied() {
+    let mut app = app(FakeDialogs::default());
+    let mut changed = app.appearance().clone();
+    changed.mirror = true;
+    changed.always_on_top = false;
+    app.handle(EditorAction::SetAppearance(changed.clone()));
+    assert_eq!(app.appearance(), &changed);
+}
+
+#[test]
+fn a_file_dropped_on_the_prompter_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "dropped.md", "# Hi");
+    let mut app = app(FakeDialogs::default());
+    app.handle_prompter(PrompterEvent::Dropped(path));
+    assert_eq!(app.document().display_name(), "dropped.md");
+}
+
+// ----- Remembering settings, recent Scripts and positions -----
+
+const SECTIONED: &str = "Welcome, everyone.\n\n## Demo\n\nShow it.\n\n## Q&A\n\nAsk away.\n";
+
+/// The layout a Prompter would report for [`SECTIONED`]: three paragraphs, two Sections.
+fn sectioned_layout() -> (f32, Anchors) {
+    (
+        600.0,
+        Anchors::new(vec![0.0, 100.0, 200.0, 300.0, 400.0], vec![100.0, 300.0]),
+    )
+}
+
+fn notice_texts(app: &TeleprompterApp) -> Vec<String> {
+    app.notices()
+        .items()
+        .iter()
+        .map(|n| n.text.clone())
+        .collect()
+}
+
+#[test]
+fn saved_settings_are_used_at_launch_but_click_through_starts_off() {
+    let store = MemoryStore::default();
+    let mut saved = Settings::default();
+    saved.appearance.text_color = Rgb(255, 230, 0);
+    saved.appearance.click_through = true;
+    saved.speed = SpeedLevel::new(12);
+    saved.countdown = false;
+    store.0.borrow_mut().settings = Some(saved);
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(app.appearance().text_color, Rgb(255, 230, 0));
+    assert!(!app.appearance().click_through);
+    assert_eq!(app.reading().speed().get(), 12);
+    assert!(!app.reading().countdown_enabled());
+}
+
+#[test]
+fn a_load_problem_is_shown_as_a_notice() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().load_notice = Some("settings were corrupt".into());
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(notice_texts(&app), ["settings were corrupt"]);
+}
+
+#[test]
+fn only_changed_settings_are_written() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+
+    app.persist();
+    assert_eq!(store.0.borrow().saves, 0, "nothing changed yet");
+
+    app.handle(EditorAction::Faster);
+    app.persist();
+    app.persist();
+
+    let saved = store.0.borrow();
+    assert_eq!(saved.saves, 1);
+    assert_eq!(
+        saved.settings.as_ref().map(|s| s.speed),
+        Some(SpeedLevel::DEFAULT.faster())
+    );
+}
+
+#[test]
+fn a_failed_save_becomes_a_notice() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().fail_saves = true;
+    let mut app = app_with(FakeDialogs::default(), store);
+
+    app.handle(EditorAction::FontLarger);
+    app.persist();
+
+    assert_eq!(app.notices().items().len(), 1);
+    assert!(notice_texts(&app)[0].contains("disk full"));
+}
+
+#[test]
+fn opening_adds_the_script_to_the_recent_list_and_saves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = file(&dir, "a.md", "A");
+    let b = file(&dir, "b.txt", "B");
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+
+    app.open_path(&a);
+    app.open_path(&b);
+    app.persist();
+
+    let expected = [b.canonicalize().unwrap(), a.canonicalize().unwrap()];
+    assert_eq!(app.state().recent.paths(), expected);
+    let saved = store.0.borrow();
+    assert_eq!(saved.state.as_ref().unwrap().recent.paths(), expected);
+}
+
+#[test]
+fn saving_as_a_new_file_adds_it_to_the_recent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("new.md");
+    let mut app = app(FakeDialogs::saving(Some(target.clone())));
+    app.edit("Hello");
+
+    app.handle(EditorAction::Save);
+
+    assert_eq!(app.state().recent.paths(), [target]);
+}
+
+#[test]
+fn a_recent_script_that_is_gone_is_dropped_with_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "gone.md", "Bye");
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let remembered = app.state().recent.paths()[0].clone();
+    std::fs::remove_file(&path).unwrap();
+    app.handle(EditorAction::New);
+
+    app.handle(EditorAction::OpenPath(remembered));
+
+    assert!(app.state().recent.paths().is_empty());
+    assert!(notice_texts(&app)[0].contains("removed from Open Recent"));
+}
+
+#[test]
+fn clear_recent_empties_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "a.md", "A");
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+
+    app.handle(EditorAction::ClearRecent);
+
+    assert!(app.state().recent.paths().is_empty());
+}
+
+#[test]
+fn the_section_being_read_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors.clone());
+
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.handle(EditorAction::Jump(crate::reading::Jump::NextSection));
+    app.apply_layout(end, anchors);
+
+    let path = path.canonicalize().unwrap();
+    assert_eq!(app.state().section(&path), Some(1));
+}
+
+/// Opens [`SECTIONED`] in a fresh app that remembers the presenter was in Section `section`.
+fn reopen_at_section(section: usize) -> (tempfile::TempDir, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED).canonicalize().unwrap();
+    let mut state = AppState::default();
+    state.opened(&path);
+    state.set_section(&path, Some(section));
+    let store = MemoryStore::default();
+    store.0.borrow_mut().state = Some(state);
+    let mut app = app_with(FakeDialogs::default(), store);
+    app.open_path(&path);
+    (dir, app)
+}
+
+#[test]
+fn reopening_offers_to_resume_from_the_last_section() {
+    let (_dir, app) = reopen_at_section(1);
+
+    assert_eq!(
+        app.pending(),
+        Some(&PendingChoice::Resume {
+            title: "Q&A".into(),
+            section: 1
+        })
+    );
+}
+
+#[test]
+fn resuming_moves_to_that_section_once_the_layout_is_known() {
+    let (_dir, mut app) = reopen_at_section(1);
+
+    app.handle(EditorAction::Resume);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+
+    assert!(app.pending().is_none());
+    assert_eq!(app.reading().offset(), 300.0);
+}
+
+#[test]
+fn starting_from_the_top_keeps_the_offset_and_the_position_is_not_overwritten_while_asking() {
+    let (_dir, mut app) = reopen_at_section(1);
+    let path = app.document().path().unwrap().to_owned();
+    let (end, anchors) = sectioned_layout();
+
+    app.apply_layout(end, anchors.clone());
+    assert_eq!(app.state().section(&path), Some(1), "still asking");
+
+    app.handle(EditorAction::CancelChoice);
+    app.apply_layout(end, anchors);
+    assert_eq!(app.reading().offset(), 0.0);
+    assert_eq!(app.state().section(&path), None);
+}
+
+#[test]
+fn no_resume_is_offered_for_a_section_that_no_longer_exists() {
+    let (_dir, app) = reopen_at_section(5);
+
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn no_resume_is_offered_when_the_section_is_the_top_of_the_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", "# Hello\n\nText.\n")
+        .canonicalize()
+        .unwrap();
+    let mut state = AppState::default();
+    state.opened(&path);
+    state.set_section(&path, Some(0));
+    let store = MemoryStore::default();
+    store.0.borrow_mut().state = Some(state);
+    let mut app = app_with(FakeDialogs::default(), store);
+
+    app.open_path(&path);
+
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn an_off_screen_spot_resets_to_top_centre_with_a_notice() {
+    let mut app = app(FakeDialogs::default());
+    app.handle_prompter(PrompterEvent::Moved(crate::settings::Point {
+        x: 9e3,
+        y: 0.0,
+    }));
+
+    app.handle_prompter(PrompterEvent::PlacementReset);
+
+    assert_eq!(app.appearance().placement, Placement::TopCenter);
+    assert_eq!(app.notices().items().len(), 1);
+}
+
+// ----- Mouse actions -----
+
+use crate::settings::{DoubleClickAction, MouseInput, WheelAction};
+
+fn wheel(pixels: f32, notches: i32) -> PrompterEvent {
+    PrompterEvent::Mouse(MouseInput::Wheel { pixels, notches })
+}
+
+/// An app showing [`SECTIONED`] with its layout known, playing.
+fn playing_app(store: MemoryStore) -> (tempfile::TempDir, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app_with(FakeDialogs::default(), store);
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+    app.handle(EditorAction::SetCountdown(false));
+    app.handle(EditorAction::TogglePlay);
+    (dir, app)
+}
+
+#[test]
+fn by_default_the_wheel_pauses_and_scrolls() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle_prompter(wheel(-80.0, -1));
+
+    assert_eq!(app.reading().phase(), Phase::Paused);
+    assert_eq!(app.reading().offset(), 80.0);
+}
+
+#[test]
+fn the_wheel_can_change_speed_instead() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    let mouse = MouseActions {
+        wheel: WheelAction::ChangeSpeed,
+        ..app.mouse()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+
+    app.handle_prompter(wheel(100.0, 2));
+
+    assert_eq!(app.reading().phase(), Phase::Playing);
+    assert_eq!(app.reading().offset(), 0.0);
+    assert_eq!(app.reading().speed(), SpeedLevel::DEFAULT.faster().faster());
+}
+
+#[test]
+fn a_click_plays_and_pauses_by_default() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::Click));
+
+    assert_eq!(app.reading().phase(), Phase::Paused);
+}
+
+#[test]
+fn a_double_click_can_jump_to_the_next_section() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+    assert_eq!(app.reading().offset(), 0.0, "does nothing by default");
+
+    let mouse = MouseActions {
+        double_click: DoubleClickAction::NextSection,
+        ..app.mouse()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+    app.handle_prompter(PrompterEvent::Mouse(MouseInput::DoubleClick));
+
+    assert_eq!(app.reading().offset(), 100.0);
+}
+
+#[test]
+fn mouse_choices_are_saved_and_restored() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    let mouse = MouseActions {
+        wheel: WheelAction::ScrollAndKeepPlaying,
+        ..MouseActions::default()
+    };
+    app.handle(EditorAction::SetMouse(mouse));
+    app.persist();
+
+    let relaunched = app_with(FakeDialogs::default(), store);
+
+    assert_eq!(relaunched.mouse(), mouse);
+}
+
+// ----- Global hotkeys -----
+
+use crate::hotkeys::{Key, Modifiers};
+
+fn ctrl_alt(key: Key) -> Binding {
+    Binding::new(Modifiers::CTRL_ALT, key)
+}
+
+#[test]
+fn hotkeys_are_registered_once_and_again_after_a_change() {
+    let hotkeys = FakeHotkeys::default();
+    let mut app = app_with_hotkeys(
+        FakeDialogs::default(),
+        MemoryStore::default(),
+        hotkeys.clone(),
+    );
+
+    app.run_hotkeys();
+    app.run_hotkeys();
+    assert_eq!(hotkeys.0.borrow().registrations, [Bindings::default()]);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::Faster,
+        Some(ctrl_alt(Key::F5)),
+    ));
+    app.run_hotkeys();
+
+    let log = hotkeys.0.borrow();
+    assert_eq!(log.registrations.len(), 2);
+    assert_eq!(
+        log.registrations[1].get(HotkeyAction::Faster),
+        Some(ctrl_alt(Key::F5))
+    );
+}
+
+#[test]
+fn a_refused_registration_is_shown_as_an_error() {
+    let hotkeys = FakeHotkeys::default();
+    hotkeys.0.borrow_mut().refuse.push(ctrl_alt(Key::Space));
+    let mut app = app_with_hotkeys(FakeDialogs::default(), MemoryStore::default(), hotkeys);
+
+    app.run_hotkeys();
+
+    let texts = notice_texts(&app);
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].contains("Play / pause"), "{}", texts[0]);
+}
+
+#[test]
+fn many_refused_registrations_show_one_notice() {
+    let hotkeys = FakeHotkeys::default();
+    for key in [Key::Space, Key::Up, Key::Down] {
+        hotkeys.0.borrow_mut().refuse.push(ctrl_alt(key));
+    }
+    let mut app = app_with_hotkeys(FakeDialogs::default(), MemoryStore::default(), hotkeys);
+
+    app.run_hotkeys();
+    app.run_hotkeys();
+
+    let texts = notice_texts(&app);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].starts_with("3 global hotkeys"), "{}", texts[0]);
+}
+
+#[test]
+fn pressed_hotkeys_drive_the_reading() {
+    let hotkeys = FakeHotkeys::default();
+    let (_dir, mut app) = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(&dir, "talk.md", SECTIONED);
+        let mut app = app_with_hotkeys(
+            FakeDialogs::default(),
+            MemoryStore::default(),
+            hotkeys.clone(),
+        );
+        app.open_path(&path);
+        let (end, anchors) = sectioned_layout();
+        app.apply_layout(end, anchors);
+        (dir, app)
+    };
+    hotkeys.0.borrow_mut().pressed = vec![
+        HotkeyAction::Faster,
+        HotkeyAction::NextSection,
+        HotkeyAction::NextParagraph,
+    ];
+
+    app.run_hotkeys();
+
+    assert_eq!(app.reading().speed(), SpeedLevel::DEFAULT.faster());
+    assert_eq!(app.reading().offset(), 200.0);
+}
+
+#[test]
+fn hotkeys_toggle_click_through_and_the_prompter() {
+    let mut app = app(FakeDialogs::default());
+
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.hotkey(HotkeyAction::TogglePrompter);
+    assert!(app.appearance().click_through);
+    assert!(!app.prompter_visible());
+
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.handle(EditorAction::SetPrompterVisible(true));
+    assert!(!app.appearance().click_through);
+    assert!(app.prompter_visible());
+}
+
+#[test]
+fn a_binding_already_in_use_is_refused_with_a_notice() {
+    let mut app = app(FakeDialogs::default());
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::Slower,
+        Some(ctrl_alt(Key::Up)),
+    ));
+
+    assert_eq!(app.hotkeys(), &Bindings::default());
+    assert!(notice_texts(&app)[0].contains("Faster"));
+}
+
+#[test]
+fn space_alone_cannot_become_a_global_hotkey() {
+    let mut app = app(FakeDialogs::default());
+    let space = Binding::new(Modifiers::NONE, Key::Space);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::PlayPause,
+        Some(space),
+    ));
+
+    assert_eq!(app.hotkeys(), &Bindings::default());
+    assert_eq!(app.notices().items().len(), 1);
+}
+
+#[test]
+fn media_keys_ask_first_only_where_they_need_a_permission() {
+    let mut app = app(FakeDialogs::default());
+    let media = Binding::new(Modifiers::NONE, Key::MediaPlayPause);
+
+    app.handle(EditorAction::SetHotkey(
+        HotkeyAction::PlayPause,
+        Some(media),
+    ));
+
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            app.pending(),
+            Some(&PendingChoice::HotkeyPermission {
+                action: HotkeyAction::PlayPause,
+                binding: media
+            })
+        );
+        assert_ne!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
+        app.handle(EditorAction::AllowPermission);
+    }
+    assert!(app.pending().is_none());
+    assert_eq!(app.hotkeys().get(HotkeyAction::PlayPause), Some(media));
+}
+
+#[test]
+fn hotkeys_are_saved_and_reset_to_defaults() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.handle(EditorAction::SetHotkey(HotkeyAction::TogglePrompter, None));
+    app.persist();
+    let relaunched = app_with(FakeDialogs::default(), store);
+    assert_eq!(relaunched.hotkeys().get(HotkeyAction::TogglePrompter), None);
+
+    app.handle(EditorAction::ResetHotkeys);
+    assert_eq!(app.hotkeys(), &Bindings::default());
+}
+
+#[test]
+fn broken_saved_hotkeys_are_reported_at_launch() {
+    let store = MemoryStore::default();
+    let mut saved = Settings::default();
+    saved
+        .hotkeys
+        .assign(HotkeyAction::Faster, Some(ctrl_alt(Key::Space)));
+    store.0.borrow_mut().settings = Some(saved);
+
+    let app = app_with(FakeDialogs::default(), store);
+
+    assert!(notice_texts(&app)[0].starts_with("Global hotkeys:"));
+}
+
+// ----- Screen-share safety -----
+
+use crate::platform::{ShareTestError, ShareTestOutcome};
+
+/// Answers with a canned result, now or (with `None`) never.
+struct FakeShareTest(Option<ShareTestResult>);
+
+impl ShareTester for FakeShareTest {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn start(&self, done: Box<dyn FnOnce(ShareTestResult) + Send>) {
+        if let Some(result) = self.0.clone() {
+            done(result);
+        }
+    }
+}
+
+fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> TeleprompterApp {
+    TeleprompterApp::new(Services {
+        dialogs: Box::new(FakeDialogs::default()),
+        store: Box::new(store),
+        hotkeys: Box::new(FakeHotkeys::default()),
+        share_safety: safety,
+        share_tester: Box::new(tester),
+    })
+}
+
+#[test]
+fn the_share_tip_shows_once_on_first_launch() {
+    let store = MemoryStore::default();
+    let mut app = app_on(
+        ShareSafety::HiddenWhereAllowed,
+        store.clone(),
+        FakeShareTest(None),
+    );
+    assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
+
+    app.handle(EditorAction::DismissShareTip);
+    app.persist();
+    assert!(app.pending().is_none());
+
+    let relaunched = app_on(ShareSafety::HiddenWhereAllowed, store, FakeShareTest(None));
+    assert!(relaunched.pending().is_none());
+}
+
+#[test]
+fn the_share_tip_is_skipped_where_exclusion_is_a_real_promise() {
+    let app = app_on(
+        ShareSafety::Hidden,
+        MemoryStore::default(),
+        FakeShareTest(None),
+    );
+    assert!(app.pending().is_none());
+}
+
+#[test]
+fn the_share_tip_can_be_shown_again_from_help() {
+    let mut app = app(FakeDialogs::default());
+    app.handle(EditorAction::ShowShareTip);
+    assert_eq!(app.pending(), Some(&PendingChoice::ShareTip));
+}
+
+#[test]
+fn a_share_test_result_becomes_a_notice() {
+    let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterVisible)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    assert!(!app.share_test_running());
+    let notice = &app.notices().items()[0];
+    assert_eq!(notice.level, crate::ui::notices::NoticeLevel::Error);
+    assert!(notice.text.contains("can be captured"));
+}
+
+#[test]
+fn a_hidden_prompter_is_reported_as_good_news() {
+    let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterHidden)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    let notice = &app.notices().items()[0];
+    assert_eq!(notice.level, crate::ui::notices::NoticeLevel::Info);
+}
+
+#[test]
+fn a_share_test_that_never_answers_ends_with_an_error() {
+    let mut app = app_on(
+        ShareSafety::Hidden,
+        MemoryStore::default(),
+        FakeShareTest(None),
+    );
+
+    app.handle(EditorAction::TestShare);
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    // The fake dropped its callback without answering: that ends the test with an error.
+    assert!(!app.share_test_running());
+    assert!(notice_texts(&app)[0].contains("could not run"));
+}
+
+#[test]
+fn a_refused_permission_explains_where_to_allow_it() {
+    let tester = FakeShareTest(Some(Err(ShareTestError::PermissionDenied)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+
+    app.handle(EditorAction::TestShare);
+    app.poll_share_test();
+
+    assert!(notice_texts(&app)[0].contains("Screen Recording"));
+}
+
+// The control bar: scrub, speed slider and Section picker.
+
+#[test]
+fn the_scrub_bar_moves_to_a_share_of_the_script() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+
+    app.handle(EditorAction::Seek(0.5));
+
+    assert_eq!(app.reading().offset(), 300.0);
+}
+
+#[test]
+fn the_speed_slider_sets_a_level_within_limits() {
+    let mut app = app(FakeDialogs::default());
+
+    app.handle(EditorAction::SetSpeed(12));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(12));
+    app.handle(EditorAction::SetSpeed(99));
+    assert_eq!(app.reading().speed(), SpeedLevel::new(SpeedLevel::MAX));
+    assert_eq!(app.settings().speed, SpeedLevel::new(SpeedLevel::MAX));
+}
+
+#[test]
+fn the_section_picker_lists_sections_and_goes_to_one() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert_eq!(app.section_titles(), vec!["Demo", "Q&A"]);
+
+    app.handle(EditorAction::GoToSection(1));
+    assert_eq!(app.reading().offset(), 300.0);
+
+    // A Section the layout doesn't know about is ignored.
+    app.handle(EditorAction::GoToSection(7));
+    assert_eq!(app.reading().offset(), 300.0);
+}

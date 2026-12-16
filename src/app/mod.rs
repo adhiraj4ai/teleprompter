@@ -1,0 +1,740 @@
+//! Composition root: owns app state, runs the window and carries out its actions.
+
+mod dialogs;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+
+pub use dialogs::{FileDialogs, NativeDialogs};
+
+use crate::hotkeys::{
+    Binding, Bindings, GlobalHotkeys, HotkeyAction, HotkeyService, NoHotkeys, known_clash,
+    needs_permission,
+};
+use crate::persist::{FileStore, Loaded, NullStore, Store};
+use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
+use crate::reading::{Anchors, Command, Jump, Reading, SpeedLevel};
+use crate::script::{
+    ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
+};
+use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
+use crate::ui::editor::{self, EditorAction, PendingChoice};
+use crate::ui::player::{self, Player, PlayerView};
+use crate::ui::prompter::PrompterEvent;
+use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
+
+/// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
+const MAX_FRAME_SECONDS: f32 = 0.1;
+
+/// Changed settings are written at most this often while the app runs, and always on exit.
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Teleprompter")
+            .with_inner_size(player::DEFAULT_SIZE)
+            .with_min_inner_size(player::MIN_SIZE)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_has_shadow(false)
+            .with_resizable(true)
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Teleprompter",
+        options,
+        Box::new(|cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+            crate::ui::fonts::install(&cc.egui_ctx);
+            crate::ui::theme::install(&cc.egui_ctx);
+            let store: Box<dyn Store> = match FileStore::in_config_dir() {
+                Some(store) => Box::new(store),
+                None => Box::new(NullStore),
+            };
+            let ctx = cc.egui_ctx.clone();
+            let (hotkeys, hotkey_error): (Box<dyn HotkeyService>, _) =
+                match GlobalHotkeys::new(move || ctx.request_repaint()) {
+                    Ok(service) => (Box::new(service), None),
+                    Err(err) => (Box::new(NoHotkeys), Some(err)),
+                };
+            let mut app = TeleprompterApp::new(Services {
+                dialogs: Box::new(NativeDialogs),
+                store,
+                hotkeys,
+                share_safety: Os::current().share_safety(),
+                share_tester: crate::platform::share_tester(),
+            });
+            if let Some(err) = hotkey_error {
+                app.report_error(format!(
+                    "Global hotkeys are unavailable ({err}). The app still works with its own controls."
+                ));
+            }
+            if let Some(path) = initial_script {
+                app.open_path(&path);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+/// What the app talks to outside itself. Tests pass fakes.
+pub struct Services {
+    pub dialogs: Box<dyn FileDialogs>,
+    pub store: Box<dyn Store>,
+    pub hotkeys: Box<dyn HotkeyService>,
+    /// How far this OS keeps the windows out of shares.
+    pub share_safety: ShareSafety,
+    pub share_tester: Box<dyn ShareTester>,
+}
+
+/// What to do once unsaved changes have been dealt with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    OpenPicked,
+    OpenPath(PathBuf),
+    New,
+    Quit,
+}
+
+pub struct TeleprompterApp {
+    document: ScriptDocument,
+    /// The editor's text buffer. Copied into the document only when it changes.
+    edit_buffer: String,
+    reading: Reading,
+    appearance: Appearance,
+    mouse: MouseActions,
+    hotkeys: Bindings,
+    player: Player,
+    prompter_visible: bool,
+    /// From the Prompter window's last layout.
+    end_offset: f32,
+    anchors: Anchors,
+    notices: Notices,
+    pending: Option<PendingChoice<Next>>,
+    quit_confirmed: bool,
+    /// Section to go to once the Prompter has laid out the Script.
+    resume_to: Option<usize>,
+    exclusion: ScreenShareExclusion,
+    dialogs: Box<dyn FileDialogs>,
+    store: Box<dyn Store>,
+    hotkey_service: Box<dyn HotkeyService>,
+    /// What the OS currently has registered, so changes are re-registered once.
+    registered_hotkeys: Option<Bindings>,
+    share_safety: ShareSafety,
+    share_tester: Box<dyn ShareTester>,
+    /// Where a running share test will report.
+    share_test: Option<mpsc::Receiver<ShareTestResult>>,
+    state: AppState,
+    /// What was last written, so only real changes are saved.
+    saved_settings: Settings,
+    saved_state: AppState,
+    last_save: Option<Instant>,
+}
+
+impl TeleprompterApp {
+    /// Starts with the settings and recent Scripts from `services.store`.
+    pub fn new(services: Services) -> Self {
+        let Services {
+            dialogs,
+            store,
+            hotkeys: hotkey_service,
+            share_safety,
+            share_tester,
+        } = services;
+        let mut notices = Notices::default();
+        let settings = take_notice(store.load_settings(), &mut notices);
+        let state = take_notice(store.load_state(), &mut notices);
+        for problem in settings.hotkeys.problems() {
+            notices.error(format!("Global hotkeys: {problem}"));
+        }
+        let launch = settings.clone().for_launch();
+        let pending =
+            (share_safety.needs_tip() && !state.share_tip_seen).then_some(PendingChoice::ShareTip);
+        Self {
+            document: ScriptDocument::new_untitled(),
+            edit_buffer: String::new(),
+            reading: Reading::new(launch.speed, launch.countdown),
+            appearance: launch.appearance,
+            mouse: launch.mouse,
+            hotkeys: launch.hotkeys,
+            player: Player::with_layout(state.layout),
+            prompter_visible: true,
+            end_offset: 0.0,
+            anchors: Anchors::default(),
+            notices,
+            pending,
+            quit_confirmed: false,
+            resume_to: None,
+            exclusion: ScreenShareExclusion::default(),
+            dialogs,
+            store,
+            hotkey_service,
+            registered_hotkeys: None,
+            share_safety,
+            share_tester,
+            share_test: None,
+            saved_state: state.clone(),
+            state,
+            saved_settings: settings,
+            last_save: None,
+        }
+    }
+
+    pub fn state(&self) -> &AppState {
+        &self.state
+    }
+
+    /// The settings as they stand now.
+    pub fn settings(&self) -> Settings {
+        Settings {
+            appearance: self.appearance.clone(),
+            speed: self.reading.speed(),
+            countdown: self.reading.countdown_enabled(),
+            mouse: self.mouse,
+            hotkeys: self.hotkeys.clone(),
+        }
+    }
+
+    pub fn hotkeys(&self) -> &Bindings {
+        &self.hotkeys
+    }
+
+    pub fn prompter_visible(&self) -> bool {
+        self.prompter_visible
+    }
+
+    pub fn share_safety(&self) -> ShareSafety {
+        self.share_safety
+    }
+
+    pub fn share_test_running(&self) -> bool {
+        self.share_test.is_some()
+    }
+
+    /// Starts "Test my share". The result arrives through [`Self::poll_share_test`].
+    fn start_share_test(&mut self) {
+        if self.share_test.is_some() || !self.share_tester.available() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.share_test = Some(receiver);
+        self.share_tester.start(Box::new(move |result| {
+            // The app may have quit before the test finished; nothing is waiting then.
+            let _ = sender.send(result);
+        }));
+    }
+
+    /// Turns a finished share test into a notice.
+    pub fn poll_share_test(&mut self) {
+        let Some(receiver) = &self.share_test else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(crate::platform::ShareTestError::Failed(
+                "the test stopped without an answer".into(),
+            )),
+        };
+        self.share_test = None;
+        let (good, text) = crate::platform::describe(&result);
+        if good {
+            self.notices.info(text);
+        } else {
+            self.notices.error(text);
+        }
+    }
+
+    /// Shows an error on the notice bar.
+    pub fn report_error(&mut self, text: impl Into<String>) {
+        self.notices.error(text);
+    }
+
+    /// Registers the hotkeys with the OS if they changed, then carries out any that fired.
+    pub fn run_hotkeys(&mut self) {
+        if self.registered_hotkeys.as_ref() != Some(&self.hotkeys) {
+            let refused = self.hotkey_service.register(&self.hotkeys);
+            if let Some(text) = crate::hotkeys::refused_notice(&refused) {
+                self.notices.error(text);
+            }
+            self.registered_hotkeys = Some(self.hotkeys.clone());
+        }
+        for action in self.hotkey_service.poll() {
+            self.hotkey(action);
+        }
+    }
+
+    /// Carries out a global hotkey's action.
+    pub fn hotkey(&mut self, action: HotkeyAction) {
+        let command = match action {
+            HotkeyAction::PlayPause => Command::TogglePlay,
+            HotkeyAction::Faster => Command::Faster,
+            HotkeyAction::Slower => Command::Slower,
+            HotkeyAction::PreviousParagraph => Command::Jump(Jump::PreviousParagraph),
+            HotkeyAction::NextParagraph => Command::Jump(Jump::NextParagraph),
+            HotkeyAction::PreviousSection => Command::Jump(Jump::PreviousSection),
+            HotkeyAction::NextSection => Command::Jump(Jump::NextSection),
+            HotkeyAction::ToggleClickThrough => {
+                self.appearance.click_through = !self.appearance.click_through;
+                return;
+            }
+            HotkeyAction::TogglePrompter => {
+                self.prompter_visible = !self.prompter_visible;
+                return;
+            }
+        };
+        self.reading.apply(command, &self.anchors, self.end_offset);
+    }
+
+    /// Rebinds `action`, first explaining a permission the binding needs.
+    fn request_hotkey(&mut self, action: HotkeyAction, binding: Option<Binding>) {
+        match binding {
+            Some(binding) if needs_permission(binding) => {
+                self.pending = Some(PendingChoice::HotkeyPermission { action, binding });
+            }
+            _ => self.set_hotkey(action, binding),
+        }
+    }
+
+    fn set_hotkey(&mut self, action: HotkeyAction, binding: Option<Binding>) {
+        match self.hotkeys.set(action, binding) {
+            Ok(()) => {
+                if let Some(what) = binding.and_then(known_clash) {
+                    self.notices.info(format!(
+                        "{} is also used for {what}. If it doesn't work, choose another.",
+                        binding.map(Binding::label).unwrap_or_default()
+                    ));
+                }
+            }
+            Err(err) => self.notices.error(err.to_string()),
+        }
+    }
+
+    /// Writes settings and remembered state that changed since the last save.
+    /// A failed save becomes a notice; it is retried on the next change.
+    pub fn persist(&mut self) {
+        let settings = self.settings();
+        if settings != self.saved_settings {
+            if let Err(err) = self.store.save_settings(&settings) {
+                self.notices.error(err.to_string());
+            }
+            self.saved_settings = settings;
+        }
+        if self.state != self.saved_state {
+            if let Err(err) = self.store.save_state(&self.state) {
+                self.notices.error(err.to_string());
+            }
+            self.saved_state = self.state.clone();
+        }
+    }
+
+    fn persist_now_and_then(&mut self, now: Instant) {
+        let due = self
+            .last_save
+            .is_none_or(|last| now.duration_since(last) >= SAVE_INTERVAL);
+        if due {
+            self.persist();
+            self.last_save = Some(now);
+        }
+    }
+
+    /// Takes in the Prompter's latest layout: clamps the Reading to it, finishes a pending
+    /// Resume, and remembers which Section the presenter is in.
+    pub fn apply_layout(&mut self, end_offset: f32, anchors: Anchors) {
+        self.end_offset = end_offset;
+        self.anchors = anchors;
+        self.reading.clamp_to(end_offset);
+        if self.anchors.paragraphs.is_empty() {
+            return;
+        }
+        if let Some(section) = self.resume_to.take()
+            && let Some(offset) = self.anchors.section_offset(section)
+        {
+            self.reading.seek(offset, end_offset);
+        }
+        let deciding = matches!(self.pending, Some(PendingChoice::Resume { .. }));
+        if let (Some(path), false) = (self.document.path(), deciding) {
+            let section = self.anchors.section_at(self.reading.offset());
+            self.state.set_section(path, section);
+        }
+    }
+
+    /// Section titles, in order, for the Section picker.
+    pub fn section_titles(&self) -> Vec<String> {
+        let blocks = self.document.blocks();
+        (0..section_starts(blocks).len())
+            .map(|i| section_title(blocks, i).unwrap_or_else(|| format!("Section {}", i + 1)))
+            .collect()
+    }
+
+    /// Sections with heading levels for the left-side topic navigation.
+    pub fn section_topics(&self) -> Vec<SectionTopic> {
+        section_topics(self.document.blocks())
+    }
+
+    pub fn document(&self) -> &ScriptDocument {
+        &self.document
+    }
+
+    pub fn reading(&self) -> &Reading {
+        &self.reading
+    }
+
+    pub fn appearance(&self) -> &Appearance {
+        &self.appearance
+    }
+
+    pub fn mouse(&self) -> MouseActions {
+        self.mouse
+    }
+
+    pub fn notices(&self) -> &Notices {
+        &self.notices
+    }
+
+    pub fn pending(&self) -> Option<&PendingChoice<Next>> {
+        self.pending.as_ref()
+    }
+
+    pub fn quit_confirmed(&self) -> bool {
+        self.quit_confirmed
+    }
+
+    pub fn handle(&mut self, action: EditorAction) {
+        match action {
+            EditorAction::Open => self.request(Next::OpenPicked),
+            EditorAction::OpenPath(path) => self.request(Next::OpenPath(path)),
+            EditorAction::New => self.request(Next::New),
+            EditorAction::Quit => self.request(Next::Quit),
+            EditorAction::Save => {
+                self.save();
+            }
+            EditorAction::SaveAs => {
+                self.save_as();
+            }
+            EditorAction::TextChanged => self.document.set_text(self.edit_buffer.clone()),
+            EditorAction::TogglePlay => self.reading.toggle_play(),
+            EditorAction::Faster => self.reading.faster(),
+            EditorAction::Slower => self.reading.slower(),
+            EditorAction::SetSpeed(level) => self.reading.set_speed(SpeedLevel::new(level)),
+            EditorAction::Seek(fraction) => self.reading.seek_fraction(fraction, self.end_offset),
+            EditorAction::GoToSection(index) => {
+                if let Some(offset) = self.anchors.section_offset(index) {
+                    self.reading.seek(offset, self.end_offset);
+                }
+            }
+            EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
+            EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
+            EditorAction::FontLarger => {
+                self.appearance.font_size = self.appearance.font_size.larger()
+            }
+            EditorAction::FontSmaller => {
+                self.appearance.font_size = self.appearance.font_size.smaller()
+            }
+            EditorAction::FontReset => self.appearance.font_size = FontSize::DEFAULT,
+            EditorAction::SetAppearance(appearance) => self.appearance = appearance,
+            EditorAction::SetMouse(mouse) => self.mouse = mouse,
+            EditorAction::SetHotkey(action, binding) => self.request_hotkey(action, binding),
+            EditorAction::ResetHotkeys => self.hotkeys = Bindings::default(),
+            EditorAction::SetPrompterVisible(visible) => self.prompter_visible = visible,
+            EditorAction::ShowShareTip => self.pending = Some(PendingChoice::ShareTip),
+            EditorAction::DismissShareTip => {
+                self.pending = None;
+                self.state.share_tip_seen = true;
+            }
+            EditorAction::TestShare => self.start_share_test(),
+            EditorAction::AllowPermission => {
+                if let Some(PendingChoice::HotkeyPermission { action, binding }) =
+                    self.pending.take()
+                {
+                    self.set_hotkey(action, Some(binding));
+                }
+            }
+            EditorAction::SaveThenContinue => self.resolve_unsaved(true),
+            EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
+            EditorAction::OpenLossy => self.open_lossy(),
+            EditorAction::Resume => {
+                if let Some(PendingChoice::Resume { section, .. }) = self.pending.take() {
+                    self.resume_to = Some(section);
+                }
+            }
+            EditorAction::ClearRecent => self.state.clear_recent(),
+            EditorAction::CancelChoice => self.pending = None,
+        }
+    }
+
+    /// Replaces the editor text, as typing would.
+    pub fn edit(&mut self, text: &str) {
+        self.edit_buffer = text.to_owned();
+        self.handle(EditorAction::TextChanged);
+    }
+
+    /// Runs `next` now, or first asks about unsaved changes.
+    fn request(&mut self, next: Next) {
+        if self.document.is_dirty() {
+            self.pending = Some(PendingChoice::UnsavedChanges {
+                name: self.document.display_name(),
+                then: next,
+            });
+        } else {
+            self.perform(next);
+        }
+    }
+
+    fn perform(&mut self, next: Next) {
+        match next {
+            Next::OpenPicked => {
+                if let Some(path) = self.dialogs.pick_script() {
+                    self.open_path(&path);
+                }
+            }
+            Next::OpenPath(path) => self.open_path(&path),
+            Next::New => self.replace_document(ScriptDocument::new_untitled()),
+            Next::Quit => self.quit_confirmed = true,
+        }
+    }
+
+    fn resolve_unsaved(&mut self, save_first: bool) {
+        let Some(PendingChoice::UnsavedChanges { then, .. }) = self.pending.take() else {
+            return;
+        };
+        if !save_first || self.save() {
+            self.perform(then);
+        }
+    }
+
+    /// Opens the Script at `path`. A failure becomes a notice and keeps the current Script.
+    pub fn open_path(&mut self, path: &Path) {
+        // One spelling per file, so the recent list and saved positions match up.
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        match ScriptDocument::load(&path) {
+            Ok(document) => self.opened(document),
+            Err(ScriptError::InvalidEncoding { path }) => {
+                self.pending = Some(PendingChoice::OpenLossy { path });
+            }
+            Err(err) if !path.exists() && self.state.recent.contains(&path) => {
+                self.state.forget(&path);
+                self.notices
+                    .error(format!("{err} It has been removed from Open Recent."));
+            }
+            Err(err) => self.notices.error(err.to_string()),
+        }
+    }
+
+    /// Shows a freshly opened Script, adds it to the recent list and offers to resume.
+    fn opened(&mut self, document: ScriptDocument) {
+        self.replace_document(document);
+        let Some(path) = self.document.path().map(Path::to_owned) else {
+            return;
+        };
+        if let Some(choice) = self.resume_choice(&path) {
+            self.pending = Some(choice);
+        }
+        self.state.opened(&path);
+    }
+
+    /// Offers to resume when the presenter left the Script past its start last time.
+    fn resume_choice(&self, path: &Path) -> Option<PendingChoice<Next>> {
+        let section = self.state.section(path)?;
+        let blocks = self.document.blocks();
+        let starts_at_block = *section_starts(blocks).get(section)?;
+        if starts_at_block == 0 {
+            // That Section is the very top: nothing to resume.
+            return None;
+        }
+        let title = section_title(blocks, section)?;
+        Some(PendingChoice::Resume { title, section })
+    }
+
+    fn open_lossy(&mut self) {
+        let Some(PendingChoice::OpenLossy { path }) = self.pending.take() else {
+            return;
+        };
+        match ScriptDocument::load_lossy(&path) {
+            Ok(document) => {
+                self.opened(document);
+                self.notices.info(
+                    "Some characters could not be read and were replaced. Saving writes UTF-8.",
+                );
+            }
+            Err(err) => self.notices.error(err.to_string()),
+        }
+    }
+
+    fn replace_document(&mut self, document: ScriptDocument) {
+        self.edit_buffer = document.text().to_owned();
+        self.document = document;
+        self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
+        self.end_offset = 0.0;
+        self.anchors = Anchors::default();
+        self.resume_to = None;
+    }
+
+    /// Saves to the Script's own file, or asks where if it has none. True when saved.
+    fn save(&mut self) -> bool {
+        if self.document.path().is_none() {
+            return self.save_as();
+        }
+        let result = self.document.save();
+        self.report_save(result)
+    }
+
+    /// Saves to a new file chosen by the presenter. True when saved.
+    fn save_as(&mut self) -> bool {
+        let default_name = match self.document.path() {
+            Some(_) => self.document.display_name(),
+            None => "Untitled.md".to_owned(),
+        };
+        let Some(path) = self.dialogs.pick_save_path(&default_name) else {
+            return false;
+        };
+        let result = self.document.save_as(&path);
+        let saved = self.report_save(result);
+        if saved && let Some(path) = self.document.path().map(Path::to_owned) {
+            self.state.opened(&path);
+        }
+        saved
+    }
+
+    fn report_save(&mut self, result: Result<(), ScriptError>) -> bool {
+        match result {
+            Ok(()) => true,
+            Err(err) => {
+                self.notices.error(err.to_string());
+                false
+            }
+        }
+    }
+
+    /// Turns what happened in the Prompter window into app actions.
+    pub fn handle_prompter(&mut self, event: PrompterEvent) {
+        let action = match event {
+            PrompterEvent::TogglePlay => EditorAction::TogglePlay,
+            PrompterEvent::FontLarger => EditorAction::FontLarger,
+            PrompterEvent::FontSmaller => EditorAction::FontSmaller,
+            PrompterEvent::FontReset => EditorAction::FontReset,
+            PrompterEvent::Dropped(path) => EditorAction::OpenPath(path),
+            PrompterEvent::Moved(point) => {
+                self.appearance.placement = Placement::Custom(point);
+                return;
+            }
+            PrompterEvent::Mouse(input) => {
+                for command in self.mouse.commands(input) {
+                    self.reading.apply(command, &self.anchors, self.end_offset);
+                }
+                return;
+            }
+            PrompterEvent::PlacementReset => {
+                self.appearance.placement = Placement::TopCenter;
+                self.notices.info(
+                    "The Prompter's saved spot is off screen, so it moved to the top centre.",
+                );
+                return;
+            }
+        };
+        self.handle(action);
+    }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && !self.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.handle(EditorAction::Quit);
+        }
+        if self.quit_confirmed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for TeleprompterApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let dt = ctx.input(|i| i.stable_dt).min(MAX_FRAME_SECONDS);
+        self.reading
+            .tick(dt, self.appearance.font_size.points(), self.end_offset);
+
+        let topics = self.section_topics();
+        let view = PlayerView {
+            document: &self.document,
+            reading: &self.reading,
+            appearance: &self.appearance,
+            mouse: self.mouse,
+            hotkeys: &self.hotkeys,
+            visible: self.prompter_visible,
+            share: editor::ShareView {
+                safety: self.share_safety,
+                test_available: self.share_tester.available(),
+                test_running: self.share_test.is_some(),
+            },
+            share_badge: self.share_safety.needs_badge(),
+            pending: self.pending.as_ref(),
+            recent: self.state.recent.paths(),
+            topics: &topics,
+            section_offsets: &self.anchors.sections,
+            current_section: self.anchors.section_at(self.reading.offset()),
+            end_offset: self.end_offset,
+        };
+        let output = self
+            .player
+            .show(ui, view, &mut self.edit_buffer, &mut self.notices);
+        for action in output.actions {
+            self.handle(action);
+        }
+        self.state.layout = self.player.layout();
+        self.apply_layout(output.prompter.end_offset, output.prompter.anchors);
+        for event in output.prompter.events {
+            self.handle_prompter(event);
+        }
+
+        self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
+        let popups = self.player.popups();
+        if popups.script {
+            self.exclusion.ensure(&ctx, player::script_viewport_id());
+        } else {
+            self.exclusion.forget(player::script_viewport_id());
+        }
+        if popups.settings {
+            self.exclusion.ensure(&ctx, player::settings_viewport_id());
+        } else {
+            self.exclusion.forget(player::settings_viewport_id());
+        }
+        self.run_hotkeys();
+        self.poll_share_test();
+        if self.share_test.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        self.handle_close_request(&ctx);
+        self.persist_now_and_then(Instant::now());
+        if self.reading.is_animating() {
+            ctx.request_repaint();
+        }
+    }
+
+    fn on_exit(&mut self) {
+        self.persist();
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Transparent, so the Prompter's own background alpha decides what shows through.
+        [0.0; 4]
+    }
+}
+
+/// Moves a load notice, if any, onto the notice bar and returns the value.
+fn take_notice<T>(loaded: Loaded<T>, notices: &mut Notices) -> T {
+    if let Some(notice) = loaded.notice {
+        notices.error(notice);
+    }
+    loaded.value
+}
+
+#[cfg(test)]
+mod tests;
