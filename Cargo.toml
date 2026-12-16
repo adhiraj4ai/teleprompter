@@ -12,6 +12,9 @@ identifier = "app.teleprompter.desktop"
 formats = ["app"]
 category = "Productivity"
 out-dir = "target/packager"
+# The release workflow merges both architectures into one binary here. cargo-packager
+# would otherwise look in target/debug, whatever --binaries-dir says.
+binaries-dir = "target/universal-apple-darwin/release"
 binaries = [{ path = "teleprompter", main = true }]
 # The bundled fonts' licence travels with them.
 resources = ["assets/fonts/OFL.txt"]
