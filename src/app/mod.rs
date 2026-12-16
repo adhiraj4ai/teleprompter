@@ -131,16 +131,20 @@ pub fn should_auto_resume(state: AutoResume) -> bool {
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Teleprompter")
+        .with_inner_size(player::DEFAULT_SIZE)
+        .with_min_inner_size(player::MIN_SIZE)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+        .with_resizable(true)
+        .with_drag_and_drop(true);
+    if let Some(icon) = crate::ui::brand::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Teleprompter")
-            .with_inner_size(player::DEFAULT_SIZE)
-            .with_min_inner_size(player::MIN_SIZE)
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_has_shadow(false)
-            .with_resizable(true)
-            .with_drag_and_drop(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

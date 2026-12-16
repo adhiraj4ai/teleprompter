@@ -1,5 +1,6 @@
 //! The egui layer: draws the window from app state and reports user intent as actions.
 
+pub mod brand;
 pub mod chrome;
 pub mod clicker;
 pub mod editor;

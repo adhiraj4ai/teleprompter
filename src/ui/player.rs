@@ -285,6 +285,7 @@ impl Player {
                 );
 
                 self.paint_focus_flash(ui, rect);
+                super::brand::show_logo(ui.ctx(), rect, TITLE_HEIGHT);
                 let show_topics = self.show_topics && rect.width() >= 520.0;
                 let topics_width = if show_topics {
                     (rect.width() * 0.23).clamp(175.0, 225.0)
@@ -1320,7 +1321,7 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 /// with the system title bar's background hidden so the app draws a solid, themed
 /// title strip under the window buttons instead of a see-through one.
 fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
+    let builder = egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)
         .with_min_inner_size(min_size)
@@ -1328,7 +1329,11 @@ fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::View
         .with_transparent(false)
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
-        .with_title_shown(false)
+        .with_title_shown(false);
+    match super::brand::window_icon() {
+        Some(icon) => builder.with_icon(icon),
+        None => builder,
+    }
 }
 
 /// The solid title strip of a pop-up window; dragging it moves the window.

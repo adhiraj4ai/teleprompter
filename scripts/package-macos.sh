@@ -2,8 +2,8 @@
 # Builds Teleprompter.app and a DMG for macOS, ad-hoc signed, without extra tools.
 #
 #   scripts/package-macos.sh            build target/macos/Teleprompter.app and the DMG
-#   scripts/package-macos.sh --icon     also re-render assets/icon/Teleprompter.icns
-#                                       from assets/icon/teleprompter.svg first
+#   scripts/package-macos.sh --icon     also re-render assets/icon/Teleprompter.icns and
+#                                       the app's PNGs from assets/icon/teleprompter.svg
 #
 # The release workflow uses cargo-packager with the same icon and settings (Cargo.toml).
 set -euo pipefail
@@ -19,20 +19,24 @@ APP="$OUT/$NAME.app"
 ICNS="$ROOT/assets/icon/$NAME.icns"
 
 render_icon() {
-  local work
+  local work svg="$ROOT/assets/icon/teleprompter.svg"
   work=$(mktemp -d)
-  # QuickLook renders the SVG with WebKit; sips makes every size iconutil wants.
-  qlmanage -t -s 1024 -o "$work" "$ROOT/assets/icon/teleprompter.svg" >/dev/null 2>&1
-  local master="$work/teleprompter.svg.png"
-  [[ -f "$master" ]] || { echo "Could not render the icon SVG" >&2; exit 1; }
+  # resvg keeps the transparency around the tile (QuickLook and sips paint it white).
+  cargo build --quiet --example render_icon
+  local render="$ROOT/target/debug/examples/render_icon"
   local set="$work/$NAME.iconset"
   mkdir -p "$set"
   for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$master" --out "$set/icon_${size}x${size}.png" >/dev/null
-    local double=$((size * 2))
-    sips -z "$double" "$double" "$master" --out "$set/icon_${size}x${size}@2x.png" >/dev/null
+    "$render" "$svg" "$set/icon_${size}x${size}.png" "$size"
+    "$render" "$svg" "$set/icon_${size}x${size}@2x.png" $((size * 2))
   done
   iconutil -c icns "$set" -o "$ICNS"
+  # The app's own copies: the Dock icon when run outside the bundle, and the corner
+  # logo, which is cropped to the tile (no icon-grid margin or shadow).
+  "$render" "$svg" "$ROOT/assets/icon/icon-512.png" 512
+  sed -e 's/viewBox="0 0 1024 1024"/viewBox="100 100 824 824"/' -e 's/ filter="url(#shadow)"//' \
+    "$svg" > "$work/logo.svg"
+  "$render" "$work/logo.svg" "$ROOT/assets/icon/logo-128.png" 128
   rm -rf "$work"
   echo "Icon: $ICNS"
 }
