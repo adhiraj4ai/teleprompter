@@ -246,7 +246,11 @@ impl Player {
         let choice_in_script = self.popups.script
             && matches!(
                 view.pending,
-                Some(PendingChoice::UnsavedChanges { .. } | PendingChoice::OpenLossy { .. })
+                Some(
+                    PendingChoice::UnsavedChanges { .. }
+                        | PendingChoice::OpenLossy { .. }
+                        | PendingChoice::ChangedOnDisk { .. }
+                )
             );
         let choice_in_settings = !choice_in_script
             && self.popups.settings

@@ -10,6 +10,7 @@ mod markdown;
 mod model;
 mod parse;
 mod stats;
+pub mod watch;
 
 pub use document::ScriptDocument;
 pub use encoding::TextEncoding;

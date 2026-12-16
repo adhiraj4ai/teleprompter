@@ -17,6 +17,7 @@ use crate::hotkeys::{
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
 use crate::reading::{Anchors, Command, Jump, Phase, Reading, SpeedLevel};
+use crate::script::watch::{FileWatch, Stamp, remap_section};
 use crate::script::{
     ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
 };
@@ -259,7 +260,23 @@ pub struct TeleprompterApp {
     blur: BlurWatch,
     /// Where the Prompter was before it was docked under the camera.
     placement_before_camera: Option<Placement>,
+    /// Watches the open Script's file for changes made in other apps.
+    file_watch: FileWatch,
+    /// When the file was last looked at, in egui seconds.
+    file_checked_at: f64,
+    /// After a reload: the place to go back to once the new layout is known.
+    restore_place: Option<Place>,
 }
+
+/// Where the presenter was in a Script, found again after it's reloaded.
+#[derive(Debug, Clone)]
+struct Place {
+    section: Option<(usize, Option<String>)>,
+    paragraphs_in: usize,
+}
+
+/// How often the open Script's file is looked at for changes.
+const FILE_CHECK_SECONDS: f64 = 1.0;
 
 impl TeleprompterApp {
     /// Starts with the settings and recent Scripts from `services.store`.
@@ -315,6 +332,9 @@ impl TeleprompterApp {
             focus_frames: 0,
             blur: BlurWatch::default(),
             placement_before_camera: None,
+            file_watch: FileWatch::default(),
+            file_checked_at: f64::NEG_INFINITY,
+            restore_place: None,
         }
     }
 
@@ -529,6 +549,14 @@ impl TeleprompterApp {
         {
             self.reading.seek(offset, end_offset);
         }
+        if let Some(place) = self.restore_place.take() {
+            let section = place.section.and_then(|(index, title)| {
+                remap_section(title.as_deref(), index, &self.section_titles())
+            });
+            if let Some(offset) = self.anchors.place_offset(section, place.paragraphs_in) {
+                self.reading.seek(offset, end_offset);
+            }
+        }
         let deciding = matches!(self.pending, Some(PendingChoice::Resume { .. }));
         if let (Some(path), false) = (self.document.path(), deciding) {
             let section = self.anchors.section_at(self.reading.offset());
@@ -653,6 +681,12 @@ impl TeleprompterApp {
             EditorAction::SaveThenContinue => self.resolve_unsaved(true),
             EditorAction::DiscardThenContinue => self.resolve_unsaved(false),
             EditorAction::OpenLossy => self.open_lossy(),
+            EditorAction::ReloadFromDisk => {
+                if matches!(self.pending, Some(PendingChoice::ChangedOnDisk { .. })) {
+                    self.pending = None;
+                }
+                self.reload_from_disk();
+            }
             EditorAction::Resume => {
                 if let Some(PendingChoice::Resume { section, .. }) = self.pending.take() {
                     self.resume_to = Some(section);
@@ -764,6 +798,8 @@ impl TeleprompterApp {
     fn replace_document(&mut self, document: ScriptDocument) {
         self.reading.reset_elapsed();
         self.blur.paused = false;
+        self.file_watch = FileWatch::new(document.path().and_then(Stamp::of));
+        self.restore_place = None;
         self.edit_buffer = document.text().to_owned();
         self.document = document;
         self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
@@ -778,7 +814,75 @@ impl TeleprompterApp {
             return self.save_as();
         }
         let result = self.document.save();
+        self.note_own_write();
         self.report_save(result)
+    }
+
+    /// The app just wrote the Script's file: that isn't a change to reload.
+    fn note_own_write(&mut self) {
+        self.file_watch
+            .note_write(self.document.path().and_then(Stamp::of));
+    }
+
+    /// Looks at the Script's file about once a second, from the UI loop.
+    fn watch_file(&mut self, ctx: &egui::Context) {
+        if self.document.path().is_none() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if now - self.file_checked_at >= FILE_CHECK_SECONDS {
+            self.check_file(now);
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(FILE_CHECK_SECONDS));
+    }
+
+    /// Reloads the Script if another app changed its file, or asks first when there are
+    /// unsaved edits here.
+    pub fn check_file(&mut self, now: f64) {
+        self.file_checked_at = now;
+        let Some(path) = self.document.path() else {
+            return;
+        };
+        if !self.file_watch.poll(Stamp::of(path), now) {
+            return;
+        }
+        if self.document.is_dirty() {
+            if self.pending.is_none() {
+                self.pending = Some(PendingChoice::ChangedOnDisk {
+                    name: self.document.display_name(),
+                });
+            }
+        } else {
+            self.reload_from_disk();
+        }
+    }
+
+    /// Loads the Script's file again, keeping the Reading where it was: the same Section
+    /// (found by its title) and paragraph.
+    fn reload_from_disk(&mut self) {
+        let Some(path) = self.document.path().map(Path::to_owned) else {
+            return;
+        };
+        let document = match ScriptDocument::load(&path) {
+            Ok(document) => document,
+            Err(err) => {
+                self.notices.error(err.to_string());
+                return;
+            }
+        };
+        let (section, paragraphs_in) = self.anchors.place_at(self.reading.offset());
+        let blocks = self.document.blocks();
+        self.restore_place = Some(Place {
+            section: section.map(|s| (s, section_title(blocks, s))),
+            paragraphs_in,
+        });
+        self.file_watch.note_write(Stamp::of(&path));
+        self.edit_buffer = document.text().to_owned();
+        self.document = document;
+        self.notices.info(format!(
+            "Reloaded \"{}\": it changed in another app.",
+            self.document.display_name()
+        ));
     }
 
     /// Saves to a new file chosen by the presenter. True when saved.
@@ -791,6 +895,7 @@ impl TeleprompterApp {
             return false;
         };
         let result = self.document.save_as(&path);
+        self.note_own_write();
         let saved = self.report_save(result);
         if saved && let Some(path) = self.document.path().map(Path::to_owned) {
             self.state.opened(&path);
@@ -1064,6 +1169,7 @@ impl eframe::App for TeleprompterApp {
             self.exclusion.forget(player::settings_viewport_id());
         }
         self.watch_focus(&ctx);
+        self.watch_file(&ctx);
         self.run_hotkeys();
         self.bring_forward(&ctx);
         self.poll_share_test();

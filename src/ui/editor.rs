@@ -43,6 +43,8 @@ pub enum EditorAction {
     SetTarget(Option<u32>),
     /// Pick the speed that finishes the Script at the target length.
     FitSpeedToTarget,
+    /// Load the Script's file again, dropping edits made here.
+    ReloadFromDisk,
     /// A presentation clicker button was pressed.
     Clicker(crate::settings::clicker::ClickerAction),
     /// New clicker settings: the preset, or a custom key cleared.
@@ -104,6 +106,10 @@ pub enum PendingChoice<Next> {
     },
     /// The safe-setup advice for screen sharing.
     ShareTip,
+    /// The Script's file was changed by another app while it has unsaved edits here.
+    ChangedOnDisk {
+        name: String,
+    },
 }
 
 /// What the editor shows about screen-share safety.
@@ -576,6 +582,18 @@ pub fn choice_dialog<Next>(
                 if ui.button("Got it").clicked() {
                     actions.push(EditorAction::DismissShareTip);
                 }
+            }
+            PendingChoice::ChangedOnDisk { name } => {
+                ui.heading(format!("\"{name}\" changed in another app"));
+                ui.label("You also have unsaved edits here. Load the new version, or keep yours?");
+                ui.horizontal(|ui| {
+                    if ui.button("Reload").clicked() {
+                        actions.push(EditorAction::ReloadFromDisk);
+                    }
+                    if ui.button("Keep mine").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
             }
             PendingChoice::OpenLossy { path } => {
                 ui.heading("This file isn't UTF-8 or UTF-16 text");

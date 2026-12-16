@@ -1398,3 +1398,77 @@ fn fitting_without_a_target_does_nothing() {
     app.handle(EditorAction::FitSpeedToTarget);
     assert_eq!(app.reading().speed(), before);
 }
+
+/// An app with [`SECTIONED`] open from a file and laid out, paused in the Q&A Section.
+fn app_in_qa() -> (tempfile::TempDir, PathBuf, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    assert_eq!(app.reading().offset(), 300.0);
+    (dir, path, app)
+}
+
+const SECTIONED_WITH_NEW_TOP: &str =
+    "Welcome, everyone.\n\n## Agenda\n\nToday.\n\n## Demo\n\nShow it.\n\n## Q&A\n\nAsk away.\n";
+
+#[test]
+fn a_script_changed_in_another_app_reloads_and_keeps_the_place() {
+    let (_dir, path, mut app) = app_in_qa();
+    std::fs::write(&path, SECTIONED_WITH_NEW_TOP).unwrap();
+
+    app.check_file(10.0);
+    assert_eq!(
+        app.document().text(),
+        SECTIONED,
+        "waits for the change to settle"
+    );
+    app.check_file(11.0);
+    assert_eq!(app.document().text(), SECTIONED_WITH_NEW_TOP);
+    assert!(notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+
+    // The new layout has one more Section above Q&A.
+    app.apply_layout(
+        800.0,
+        Anchors::new(
+            vec![0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0],
+            vec![100.0, 300.0, 500.0],
+        ),
+    );
+    assert_eq!(app.reading().offset(), 500.0, "still at Q&A");
+}
+
+#[test]
+fn unsaved_edits_ask_before_reloading() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nMy edit.\n");
+    app.handle(EditorAction::TextChanged);
+    std::fs::write(&path, SECTIONED_WITH_NEW_TOP).unwrap();
+    app.check_file(10.0);
+    app.check_file(11.0);
+    assert!(matches!(
+        app.pending,
+        Some(PendingChoice::ChangedOnDisk { .. })
+    ));
+    assert!(app.document().text().ends_with("My edit.\n"));
+
+    app.handle(EditorAction::ReloadFromDisk);
+    assert_eq!(app.document().text(), SECTIONED_WITH_NEW_TOP);
+    assert!(app.pending.is_none());
+}
+
+#[test]
+fn the_apps_own_save_does_not_trigger_a_reload() {
+    let (_dir, _path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nMore.\n");
+    app.handle(EditorAction::TextChanged);
+    app.handle(EditorAction::Save);
+    app.check_file(10.0);
+    app.check_file(11.0);
+    assert!(!notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+    assert!(app.pending.is_none());
+}
