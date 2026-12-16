@@ -47,7 +47,8 @@ pub struct PrompterView<'a> {
     pub reading: &'a Reading,
     pub appearance: &'a Appearance,
     /// Warn that this system can't keep the window out of shares.
-    pub share_badge: bool,
+    /// A warning to show over the Script, such as "Visible in shares".
+    pub share_badge: Option<&'static str>,
 }
 
 /// Draws the Script and turns the mouse over it into events. Remembers the last layout,
@@ -116,8 +117,8 @@ impl Stage {
         ui.painter().with_clip_rect(clip).extend(shapes);
 
         paint_reading_line(ui.painter(), rect, line_y);
-        if view.share_badge {
-            paint_share_badge(ui.painter(), rect);
+        if let Some(text) = view.share_badge {
+            paint_share_badge(ui.painter(), rect, text);
         }
         if let Some(seconds) = view.reading.countdown_display() {
             paint_countdown(ui.painter(), rect, seconds);
@@ -168,10 +169,10 @@ fn paint_empty_hint(painter: &egui::Painter, rect: egui::Rect) {
 }
 
 /// "May be visible in shares", in the top-left corner under the drag strip.
-fn paint_share_badge(painter: &egui::Painter, rect: egui::Rect) {
+fn paint_share_badge(painter: &egui::Painter, rect: egui::Rect, text: &str) {
     let at = rect.left_top() + egui::vec2(MARGIN, TOP_INSET);
     let galley = painter.layout_no_wrap(
-        "⚠ May be visible in shares".to_owned(),
+        text.to_owned(),
         egui::FontId::proportional(13.0),
         egui::Color32::from_rgb(40, 20, 0),
     );

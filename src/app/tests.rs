@@ -1564,3 +1564,42 @@ fn discarding_the_kept_script_forgets_it() {
     assert!(app.pending.is_none());
     assert_eq!(store.0.borrow().recovery, None);
 }
+
+#[test]
+fn turning_off_hiding_from_shares_warns_and_is_remembered() {
+    let mut app = app_on(
+        ShareSafety::HiddenWhereAllowed,
+        MemoryStore::default(),
+        FakeShareTest(None),
+    );
+    assert!(app.settings().hide_from_shares, "on by default");
+    assert_eq!(app.share_safety(), ShareSafety::HiddenWhereAllowed);
+
+    app.handle(EditorAction::SetHideFromShares(false));
+    assert!(!app.settings().hide_from_shares);
+    assert_eq!(app.share_safety(), ShareSafety::Off);
+    assert_eq!(app.share_safety().badge(), Some("● Visible in shares"));
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.contains("now visible in screen shares"))
+    );
+
+    app.handle(EditorAction::SetHideFromShares(true));
+    assert_eq!(app.share_safety(), ShareSafety::HiddenWhereAllowed);
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.contains("Hidden from screen sharing again"))
+    );
+}
+
+#[test]
+fn the_share_test_says_the_prompter_is_capturable_on_purpose_when_hiding_is_off() {
+    let tester = FakeShareTest(Some(Ok(ShareTestOutcome::PrompterVisible)));
+    let mut app = app_on(ShareSafety::Hidden, MemoryStore::default(), tester);
+    app.handle(EditorAction::SetHideFromShares(false));
+    app.handle(EditorAction::TestShare);
+    assert!(!app.share_test_running());
+    assert!(notice_texts(&app).iter().any(|t| t.contains("on purpose")));
+}

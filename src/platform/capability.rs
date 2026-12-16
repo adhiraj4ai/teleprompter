@@ -19,6 +19,8 @@ pub enum ShareSafety {
     HiddenWhereAllowed,
     /// The windows will show in shares.
     MayBeVisible,
+    /// The presenter turned hiding off, so the windows show in shares on purpose.
+    Off,
 }
 
 /// First Windows build with `WDA_EXCLUDEFROMCAPTURE` (Windows 10 version 2004).
@@ -64,6 +66,7 @@ impl ShareSafety {
             ShareSafety::Hidden => "Hidden from screen shares",
             ShareSafety::HiddenWhereAllowed => "Hidden where macOS allows",
             ShareSafety::MayBeVisible => "May be visible in shares",
+            ShareSafety::Off => "Visible in shares",
         }
     }
 
@@ -81,12 +84,32 @@ impl ShareSafety {
                 "This system can't keep the windows out of shares (Windows 10 before version \
                  2004, or an unsupported OS). Anyone watching your shared screen may see them."
             }
+            ShareSafety::Off => {
+                "Hide from Screen Sharing is off, so anyone watching your shared screen or a \
+                 recording sees Teleprompter's windows, Script included. Turn it back on in \
+                 Settings or the ☰ menu."
+            }
+        }
+    }
+
+    /// The warning badge the Prompter carries, if any.
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            ShareSafety::MayBeVisible => Some("⚠ May be visible in shares"),
+            ShareSafety::Off => Some("● Visible in shares"),
+            ShareSafety::Hidden | ShareSafety::HiddenWhereAllowed => None,
         }
     }
 
     /// Whether the Prompter should carry a warning badge.
     pub fn needs_badge(self) -> bool {
-        self == ShareSafety::MayBeVisible
+        self.badge().is_some()
+    }
+
+    /// The status once the presenter's choice is taken into account: `Off` when they
+    /// turned hiding off, otherwise what this system can do.
+    pub fn with_hiding(self, hide: bool) -> ShareSafety {
+        if hide { self } else { ShareSafety::Off }
     }
 
     /// Whether the safe-setup tip is worth showing at first launch.
@@ -102,6 +125,25 @@ pub const SHARE_TIP: &str = "Share a window or app, not your entire screen, or k
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_hiding_off_shows_a_visible_badge_whatever_the_system() {
+        for system in [
+            ShareSafety::Hidden,
+            ShareSafety::HiddenWhereAllowed,
+            ShareSafety::MayBeVisible,
+        ] {
+            assert_eq!(system.with_hiding(true), system);
+            assert_eq!(system.with_hiding(false), ShareSafety::Off);
+        }
+        assert_eq!(ShareSafety::Off.badge(), Some("● Visible in shares"));
+        assert_eq!(ShareSafety::Hidden.badge(), None);
+        assert!(
+            ShareSafety::HiddenWhereAllowed
+                .with_hiding(false)
+                .needs_badge()
+        );
+    }
 
     #[test]
     fn windows_from_2004_hides_the_windows() {

@@ -59,13 +59,13 @@ fn is_bundle_executable(exe: &std::path::Path) -> bool {
 /// title strip of `title_height`, just before the menu and Topics buttons. It stays
 /// there when the strip fades, inside the Prompter's text margin. `None` when the
 /// window is too small to spare the room.
-pub fn logo_rect(window: egui::Rect, title_height: f32) -> Option<egui::Rect> {
+pub fn logo_rect(window: egui::Rect, title_height: f32, offset: f32) -> Option<egui::Rect> {
     let needed = LOGO_SIZE + 2.0 * LOGO_MARGIN;
     if window.width() < needed * 6.0 || window.height() < title_height + needed * 2.0 {
         return None;
     }
     let min = egui::pos2(
-        window.left() + LOGO_MARGIN,
+        window.left() + LOGO_MARGIN.max(offset),
         window.top() + (title_height - LOGO_SIZE) / 2.0,
     );
     Some(egui::Rect::from_min_size(
@@ -76,8 +76,8 @@ pub fn logo_rect(window: egui::Rect, title_height: f32) -> Option<egui::Rect> {
 
 /// Draws the logo in the window's top-left corner, whether or not the controls are
 /// showing.
-pub fn show_logo(ctx: &egui::Context, window: egui::Rect, title_height: f32) {
-    let Some(rect) = logo_rect(window, title_height) else {
+pub fn show_logo(ctx: &egui::Context, window: egui::Rect, title_height: f32, offset: f32) {
+    let Some(rect) = logo_rect(window, title_height, offset) else {
         return;
     };
     egui::Area::new(egui::Id::unique("brand-logo"))
@@ -110,7 +110,11 @@ mod tests {
     #[test]
     fn the_logo_sits_in_the_top_left_centred_in_the_title_strip() {
         let window = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(980.0, 340.0));
-        let rect = logo_rect(window, 40.0).expect("room for it");
+        // After the window buttons while they show.
+        let shown = logo_rect(window, 40.0, 70.0).expect("room for it");
+        assert_eq!(shown.left(), 70.0);
+        // In the corner once they've faded.
+        let rect = logo_rect(window, 40.0, 0.0).expect("room for it");
         assert_eq!(rect.left(), LOGO_MARGIN);
         assert_eq!(rect.center().y, 20.0);
         assert_eq!(rect.width(), LOGO_SIZE);
@@ -148,6 +152,6 @@ mod tests {
     #[test]
     fn a_tiny_window_has_no_logo() {
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 90.0));
-        assert_eq!(logo_rect(window, 40.0), None);
+        assert_eq!(logo_rect(window, 40.0, 0.0), None);
     }
 }

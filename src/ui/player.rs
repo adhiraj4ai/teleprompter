@@ -52,7 +52,7 @@ pub struct PlayerView<'a, Next> {
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
-    pub share_badge: bool,
+    pub share_badge: Option<&'static str>,
     pub pending: Option<&'a PendingChoice<Next>>,
     /// Recently opened Scripts, newest first.
     pub recent: &'a [PathBuf],
@@ -285,7 +285,14 @@ impl Player {
                 );
 
                 self.paint_focus_flash(ui, rect);
-                super::brand::show_logo(ui.ctx(), rect, TITLE_HEIGHT);
+                // The logo sits after the window buttons, and moves into the corner
+                // once they fade.
+                super::brand::show_logo(
+                    ui.ctx(),
+                    rect,
+                    TITLE_HEIGHT,
+                    super::traffic_lights::WIDTH * alpha,
+                );
                 let show_topics = self.show_topics && rect.width() >= 520.0;
                 let topics_width = if show_topics {
                     (rect.width() * 0.23).clamp(175.0, 225.0)
@@ -575,8 +582,21 @@ impl Player {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
 
+        // Close, minimise and full screen, at the top left like any Mac window.
+        match super::traffic_lights::show(ui, bar, alpha) {
+            Some(super::traffic_lights::Light::Close) => out.actions.push(EditorAction::Quit),
+            Some(super::traffic_lights::Light::Minimise) => minimise(ui.ctx()),
+            Some(super::traffic_lights::Light::FullScreen) => {
+                let full = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            None => {}
+        }
+        ui.add_space(super::traffic_lights::WIDTH - 10.0);
+
         // Room for the logo, which is drawn on its own so it stays when the strip fades.
-        if super::brand::logo_rect(window_rect, TITLE_HEIGHT).is_some() {
+        if super::brand::logo_rect(window_rect, TITLE_HEIGHT, 0.0).is_some() {
             ui.add_space(super::brand::LOGO_SIZE + 4.0);
         }
         let menu = ui.add(IconButton::new(
@@ -618,16 +638,6 @@ impl Player {
         ));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if ui.add(IconButton::new(Icon::Close, "Quit (⌘Q)")).clicked() {
-                out.actions.push(EditorAction::Quit);
-            }
-            if ui
-                .add(IconButton::new(Icon::Minimise, "Minimise (⌘M)"))
-                .clicked()
-            {
-                minimise(ui.ctx());
-            }
-            widgets::divider(ui, DIVIDER);
             let settings = IconButton::new(Icon::Settings, "Settings (⌘,)")
                 .label("Settings")
                 .selected(self.popups.settings);
@@ -1328,7 +1338,7 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 /// How far below the window's top the topics list starts: under the title strip,
 /// or, once it fades, under the logo if there is one.
 fn topics_top(window: egui::Rect, alpha: f32) -> f32 {
-    if super::brand::logo_rect(window, TITLE_HEIGHT).is_some() {
+    if super::brand::logo_rect(window, TITLE_HEIGHT, 0.0).is_some() {
         TITLE_HEIGHT
     } else {
         TITLE_HEIGHT * alpha

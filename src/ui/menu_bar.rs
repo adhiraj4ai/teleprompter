@@ -38,6 +38,7 @@ pub enum MenuCommand {
     ShareTips,
     Focus,
     UnderCamera,
+    HideFromShares,
 }
 
 /// Items macOS provides itself, with their standard titles and shortcuts.
@@ -203,6 +204,8 @@ pub fn menus() -> Vec<MenuSpec> {
                     C::UnderCamera,
                     Some(keys::UNDER_CAMERA),
                 ),
+                Separator,
+                toggle("Hide from Screen Sharing", C::HideFromShares, None),
             ],
         },
         MenuSpec {
@@ -274,6 +277,7 @@ pub fn editor_action(command: MenuCommand, recent: &[std::path::PathBuf]) -> Opt
         | C::Preview
         | C::Mirror
         | C::AlwaysOnTop
+        | C::HideFromShares
         | C::Minimise
         | C::Script
         | C::Focus => return None,

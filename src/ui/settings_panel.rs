@@ -326,6 +326,18 @@ fn mouse(ui: &mut egui::Ui, mouse: MouseActions, actions: &mut Vec<EditorAction>
 }
 
 fn share(ui: &mut egui::Ui, share: ShareView, actions: &mut Vec<EditorAction>) {
+    let mut hide = share.safety != ShareSafety::Off;
+    if ui
+        .add(Switch::new(&mut hide, "Hide from screen sharing"))
+        .on_hover_text(
+            "Keeps Teleprompter's windows out of screen shares and recordings. Turn it off \
+             to show the Prompter to your audience on purpose.",
+        )
+        .changed()
+    {
+        actions.push(EditorAction::SetHideFromShares(hide));
+    }
+    ui.add_space(6.0);
     let (icon, colour) = share_badge(share.safety);
     ui.colored_label(colour, format!("{icon} {}", share.safety.label()));
     ui.label(share.safety.explanation());
@@ -359,6 +371,7 @@ pub fn share_badge(safety: ShareSafety) -> (&'static str, egui::Color32) {
         ShareSafety::Hidden => ("✔", egui::Color32::from_rgb(120, 200, 140)),
         ShareSafety::HiddenWhereAllowed => ("ℹ", egui::Color32::from_rgb(230, 200, 110)),
         ShareSafety::MayBeVisible => ("⚠", egui::Color32::from_rgb(240, 120, 110)),
+        ShareSafety::Off => ("●", egui::Color32::from_rgb(240, 90, 80)),
     }
 }
 

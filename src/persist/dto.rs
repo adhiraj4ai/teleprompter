@@ -24,6 +24,21 @@ pub struct SettingsFile {
     hotkeys: HotkeysSection,
     clicker: ClickerSection,
     editor: EditorSection,
+    sharing: SharingSection,
+}
+
+/// `[sharing]`: screen sharing.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct SharingSection {
+    /// Keep the windows out of screen shares. Older files, without it, get on.
+    hide: bool,
+}
+
+impl Default for SharingSection {
+    fn default() -> Self {
+        Self { hide: true }
+    }
 }
 
 /// `[editor]`: the Script editor.
@@ -325,6 +340,9 @@ impl From<&Settings> for SettingsFile {
             editor: EditorSection {
                 autosave: settings.autosave,
             },
+            sharing: SharingSection {
+                hide: settings.hide_from_shares,
+            },
         }
     }
 }
@@ -356,6 +374,7 @@ impl From<SettingsFile> for Settings {
             hotkeys: file.hotkeys.0,
             clicker: file.clicker.into(),
             autosave: file.editor.autosave,
+            hide_from_shares: file.sharing.hide,
         }
     }
 }
@@ -739,6 +758,20 @@ countdown = false
         let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
         let back: SettingsFile = toml::from_str(&text).expect("parses");
         assert_eq!(Settings::from(back).target_seconds, Some(720));
+    }
+
+    #[test]
+    fn hiding_from_shares_is_on_by_default_and_turning_it_off_is_remembered() {
+        let old: SettingsFile = toml::from_str("[editor]\nautosave = true\n").unwrap();
+        assert!(Settings::from(old).hide_from_shares);
+        let settings = Settings {
+            hide_from_shares: false,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).unwrap();
+        assert!(text.contains("[sharing]"));
+        let back: SettingsFile = toml::from_str(&text).unwrap();
+        assert!(!Settings::from(back).hide_from_shares);
     }
 
     #[test]
