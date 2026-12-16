@@ -8,6 +8,8 @@ pub mod hotkeys;
 pub mod icons;
 pub mod layout;
 pub mod menu;
+pub mod menu_bar;
+pub mod native_menu;
 pub mod notices;
 pub mod player;
 pub mod prompter;

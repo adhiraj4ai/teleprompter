@@ -19,6 +19,7 @@ use super::chrome::{
 };
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
 use super::icons::{self, Icon};
+use super::menu_bar::MenuCommand;
 use super::notices::Notices;
 use super::prompter::{PrompterEvent, PrompterOutput, PrompterView, Stage};
 use super::settings_panel::{self, SettingsTab, SettingsView};
@@ -140,6 +141,8 @@ pub struct Player {
     placement: Option<Placement>,
     dragging: bool,
     started: bool,
+    /// A text field in any of the windows had the keyboard last frame.
+    typing: bool,
 }
 
 impl Player {
@@ -167,6 +170,30 @@ impl Player {
         self.popups
     }
 
+    pub fn topics_shown(&self) -> bool {
+        self.show_topics
+    }
+
+    /// A text field in any window has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
+    /// Carries out a menu-bar command that belongs to the window rather than the app.
+    pub fn menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+        match command {
+            MenuCommand::Topics => self.show_topics = !self.show_topics,
+            MenuCommand::Script => self.popups.script = !self.popups.script,
+            MenuCommand::Settings => self.popups.settings = true,
+            MenuCommand::Minimise => minimise(ctx),
+            MenuCommand::Preview => {
+                self.popups.script = true;
+                editor::toggle_preview(ctx);
+            }
+            _ => {}
+        }
+    }
+
     pub fn show<Next>(
         &mut self,
         ui: &mut egui::Ui,
@@ -189,6 +216,7 @@ impl Player {
             }
         }
         set_title(&ctx, view.document);
+        self.typing = ctx.egui_wants_keyboard_input();
         super::hotkeys::capture_keys(&ctx, &mut out.actions);
         editor::shortcuts(&ctx, &mut out.actions);
         editor::dropped_files(&ctx, &mut out.actions);
@@ -359,6 +387,7 @@ impl Player {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.script_always_on_top = Some(view.appearance.always_on_top);
                 }
+                self.typing |= popup_ctx.egui_wants_keyboard_input();
                 editor::shortcuts(&popup_ctx, actions);
                 editor::dropped_files(&popup_ctx, actions);
                 self.popup_shortcuts(&popup_ctx);
@@ -411,6 +440,7 @@ impl Player {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.settings_always_on_top = Some(view.appearance.always_on_top);
                 }
+                self.typing |= popup_ctx.egui_wants_keyboard_input();
                 self.popup_shortcuts(&popup_ctx);
                 popup_title_bar(ui, "Settings");
                 let frame = egui::Frame::new()

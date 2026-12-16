@@ -22,6 +22,8 @@ use crate::script::{
 };
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
 use crate::ui::editor::{self, EditorAction, PendingChoice};
+use crate::ui::menu_bar::{self, MenuCommand};
+use crate::ui::native_menu::{MenuState, NativeMenu};
 use crate::ui::player::{self, Player, PlayerView};
 use crate::ui::prompter::PrompterEvent;
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
@@ -75,6 +77,12 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 app.report_error(format!(
                     "Global hotkeys are unavailable ({err}). The app still works with its own controls."
                 ));
+            }
+            match crate::ui::native_menu::NativeMenu::install(&cc.egui_ctx) {
+                Ok(menu) => app.menu = Some(menu),
+                Err(err) => app.report_error(format!(
+                    "The menu bar could not be set up ({err}). The app's own menus still work."
+                )),
             }
             if let Some(path) = initial_script {
                 app.open_path(&path);
@@ -136,6 +144,8 @@ pub struct TeleprompterApp {
     saved_settings: Settings,
     saved_state: AppState,
     last_save: Option<Instant>,
+    /// The macOS menu bar, once it's set up. Tests and other platforms run without it.
+    menu: Option<NativeMenu>,
 }
 
 impl TeleprompterApp {
@@ -184,6 +194,7 @@ impl TeleprompterApp {
             state,
             saved_settings: settings,
             last_save: None,
+            menu: None,
         }
     }
 
@@ -642,6 +653,50 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// Carries out what was picked in the menu bar, then updates its checkmarks.
+    fn run_menu_bar(&mut self, ctx: &egui::Context) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        let commands = menu.poll();
+        for command in commands {
+            self.menu_command(ctx, command);
+        }
+        let state = MenuState {
+            topics: self.player.topics_shown(),
+            preview: editor::preview_shown(ctx),
+            preview_available: self.document.format() == crate::script::ScriptFormat::Markdown,
+            mirror: self.appearance.mirror,
+            always_on_top: self.appearance.always_on_top,
+            typing: self.player.typing(),
+            recent: self.state.recent.paths().to_vec(),
+        };
+        if let Some(menu) = self.menu.as_mut() {
+            menu.sync(&state);
+        }
+    }
+
+    /// One menu-bar command: the same action as the matching button or key.
+    pub fn menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+        if let Some(action) = menu_bar::editor_action(command, self.state.recent.paths()) {
+            self.handle(action);
+            return;
+        }
+        match command {
+            MenuCommand::Mirror => {
+                let mut appearance = self.appearance.clone();
+                appearance.mirror = !appearance.mirror;
+                self.handle(EditorAction::SetAppearance(appearance));
+            }
+            MenuCommand::AlwaysOnTop => {
+                let mut appearance = self.appearance.clone();
+                appearance.always_on_top = !appearance.always_on_top;
+                self.handle(EditorAction::SetAppearance(appearance));
+            }
+            other => self.player.menu_command(ctx, other),
+        }
+    }
+
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested && !self.quit_confirmed {
@@ -661,6 +716,7 @@ impl eframe::App for TeleprompterApp {
         self.reading
             .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
+        self.run_menu_bar(&ctx);
         let topics = self.section_topics();
         let view = PlayerView {
             document: &self.document,

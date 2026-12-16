@@ -137,7 +137,7 @@ pub fn script_popup(
             );
         });
     let markdown = document.format() == ScriptFormat::Markdown;
-    let preview_id = ui.scope_id().with("script-preview");
+    let preview_id = preview_id();
     let mut preview = markdown && ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
     if preview {
         markdown_preview(ui, document.blocks());
@@ -192,6 +192,24 @@ pub fn script_popup(
         }
         ui.data_mut(|d| d.insert_temp(preview_id, preview));
     }
+}
+
+/// Where the Script editor keeps whether it shows the Preview, so the menu bar can flip it.
+pub fn preview_id() -> egui::Id {
+    egui::Id::unique("script-preview")
+}
+
+/// Whether the Script editor is showing the Preview.
+pub fn preview_shown(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(preview_id()).unwrap_or(false))
+}
+
+/// Switches the Script editor between editing and the Preview.
+pub fn toggle_preview(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let shown = d.get_temp::<bool>(preview_id()).unwrap_or(false);
+        d.insert_temp(preview_id(), !shown);
+    });
 }
 
 /// Body text size in the Script editor.

@@ -1048,3 +1048,28 @@ fn the_section_picker_lists_sections_and_goes_to_one() {
     app.handle(EditorAction::GoToSection(7));
     assert_eq!(app.reading().offset(), 300.0);
 }
+
+#[test]
+fn menu_bar_toggles_flip_the_matching_settings() {
+    let mut app = app(FakeDialogs::default());
+    let ctx = egui::Context::default();
+    let mirror = app.appearance().mirror;
+    let on_top = app.appearance().always_on_top;
+
+    app.menu_command(&ctx, MenuCommand::Mirror);
+    app.menu_command(&ctx, MenuCommand::AlwaysOnTop);
+
+    assert_eq!(app.appearance().mirror, !mirror);
+    assert_eq!(app.appearance().always_on_top, !on_top);
+}
+
+#[test]
+fn menu_bar_speed_items_act_like_the_keys() {
+    let mut app = app(FakeDialogs::default());
+    let ctx = egui::Context::default();
+    let before = app.reading().speed().get();
+
+    app.menu_command(&ctx, MenuCommand::Faster);
+
+    assert_eq!(app.reading().speed().get(), before + 1);
+}
