@@ -14,7 +14,8 @@ use crate::settings::{
 };
 
 use super::chrome::{
-    ChromeFade, ControlGroups, Popups, TopicFollower, TopicState, format_duration, topic_state,
+    ChromeFade, ControlGroups, Popups, TopicFollower, TopicState, format_duration, row_zones,
+    topic_state,
 };
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
 use super::notices::Notices;
@@ -28,6 +29,10 @@ const TOPICS_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(12, 13
 const POPUP_FILL: egui::Color32 = egui::Color32::from_rgb(24, 25, 30);
 const ACCENT: egui::Color32 = LINK_COLOR;
 const GRIP_SIZE: f32 = 16.0;
+/// Sizes in the control bar's lower row, so the play controls can be centred exactly.
+const ICON_SIZE: f32 = 28.0;
+const PLAY_SIZE: f32 = 38.0;
+const CONTROL_SPACING: f32 = 6.0;
 /// The window's size on first launch: a strip under the webcam.
 pub const DEFAULT_SIZE: [f32; 2] = [960.0, 340.0];
 pub const MIN_SIZE: [f32; 2] = [480.0, 220.0];
@@ -798,24 +803,59 @@ fn control_bar<Next>(
 
     ui.add_space(4.0);
 
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 40.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            transport(ui, reading.phase(), groups, actions);
-            ui.separator();
-            speed(ui, reading, actions);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                toggles(ui, view.appearance, reading, actions);
-                if groups.look {
-                    ui.separator();
-                    look(ui, view.appearance, actions);
-                }
-            });
-        },
+    // Lower row: speed on the left, play controls in the exact middle, look on the right.
+    let (row, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), PLAY_SIZE),
+        egui::Sense::hover(),
     );
+    let zones = row_zones(
+        row.left(),
+        row.right(),
+        transport_width(groups.paragraphs),
+        16.0,
+    );
+    let zone = |ui: &mut egui::Ui, (from, to): (f32, f32), layout: egui::Layout| {
+        let rect = egui::Rect::from_x_y_ranges(from..=to, row.y_range());
+        let mut zone = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        zone.set_clip_rect(rect.intersect(ui.clip_rect()));
+        zone.spacing_mut().item_spacing.x = CONTROL_SPACING;
+        zone
+    };
+
+    let mut left = zone(
+        ui,
+        zones.left,
+        egui::Layout::left_to_right(egui::Align::Center),
+    );
+    speed(&mut left, reading, groups.speed_label, actions);
+
+    let mut centre = zone(
+        ui,
+        zones.centre,
+        egui::Layout::left_to_right(egui::Align::Center),
+    );
+    // No padding, so each button is exactly its minimum size and the measured width holds.
+    centre.spacing_mut().button_padding = egui::Vec2::ZERO;
+    transport(&mut centre, reading.phase(), groups, actions);
+
+    let mut right = zone(
+        ui,
+        zones.right,
+        egui::Layout::right_to_left(egui::Align::Center),
+    );
+    toggles(&mut right, view.appearance, reading, actions);
+    if groups.look {
+        right.separator();
+        look(&mut right, view.appearance, actions);
+    }
+}
+
+/// Width of the play controls: the round Play button, the topic jumps and, when they
+/// fit, the paragraph steps, with the spacing between them.
+fn transport_width(paragraphs: bool) -> f32 {
+    let icons: u8 = if paragraphs { 4 } else { 2 };
+    let gaps = f32::from(icons);
+    PLAY_SIZE + f32::from(icons) * ICON_SIZE + gaps * CONTROL_SPACING
 }
 
 fn transport(
@@ -824,9 +864,6 @@ fn transport(
     groups: ControlGroups,
     actions: &mut Vec<EditorAction>,
 ) {
-    if icon_button(ui, "⏮", "Back to the top", 17.0).clicked() {
-        actions.push(EditorAction::Jump(Jump::Top));
-    }
     if icon_button(ui, "⏪", "Previous Topic", 17.0).clicked() {
         actions.push(EditorAction::Jump(Jump::PreviousSection));
     }
@@ -843,8 +880,8 @@ fn transport(
             .color(egui::Color32::BLACK),
     )
     .fill(ACCENT)
-    .corner_radius(19)
-    .min_size(egui::vec2(38.0, 38.0));
+    .corner_radius(PLAY_SIZE / 2.0)
+    .min_size(egui::vec2(PLAY_SIZE, PLAY_SIZE));
     if ui.add(play).on_hover_text(tip).clicked() {
         actions.push(EditorAction::TogglePlay);
     }
@@ -856,7 +893,10 @@ fn transport(
     }
 }
 
-fn speed(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
+fn speed(ui: &mut egui::Ui, reading: &Reading, label: bool, actions: &mut Vec<EditorAction>) {
+    if icon_button(ui, "⏮", "Back to the top", 15.0).clicked() {
+        actions.push(EditorAction::Jump(Jump::Top));
+    }
     if icon_button(ui, "−", "Slower (↓)", 18.0).clicked() {
         actions.push(EditorAction::Slower);
     }
@@ -864,18 +904,20 @@ fn speed(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) 
     let slider = egui::Slider::new(&mut level, SpeedLevel::MIN..=SpeedLevel::MAX)
         .show_value(false)
         .trailing_fill(true);
-    ui.spacing_mut().slider_width = 90.0;
+    ui.spacing_mut().slider_width = if label { 90.0 } else { 64.0 };
     if ui.add(slider).on_hover_text("Scroll speed").changed() {
         actions.push(EditorAction::SetSpeed(level));
     }
     if icon_button(ui, "+", "Faster (↑)", 18.0).clicked() {
         actions.push(EditorAction::Faster);
     }
-    ui.label(
-        egui::RichText::new(format!("Speed {level:>2}"))
-            .monospace()
-            .color(egui::Color32::from_gray(200)),
-    );
+    if label {
+        ui.label(
+            egui::RichText::new(format!("Speed {level:>2}"))
+                .monospace()
+                .color(egui::Color32::from_gray(200)),
+        );
+    }
 }
 
 /// Transparency and font size, right in the bar.
@@ -989,7 +1031,7 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, tip: &str, size: f32) -> egui::Res
             .color(egui::Color32::from_gray(230)),
     )
     .frame(false)
-    .min_size(egui::vec2(28.0, 28.0));
+    .min_size(egui::vec2(ICON_SIZE, ICON_SIZE));
     ui.add(button).on_hover_text(tip)
 }
 
@@ -1193,6 +1235,13 @@ mod tests {
     fn space_types_into_a_focused_text_field_instead() {
         let (actions, _) = press_space(true);
         assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn the_play_controls_width_counts_every_button_and_gap() {
+        // Play, two topic jumps, two paragraph steps, four gaps.
+        assert_eq!(transport_width(true), 38.0 + 4.0 * 28.0 + 4.0 * 6.0);
+        assert_eq!(transport_width(false), 38.0 + 2.0 * 28.0 + 2.0 * 6.0);
     }
 
     #[test]

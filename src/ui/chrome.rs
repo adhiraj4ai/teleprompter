@@ -55,14 +55,40 @@ pub struct ControlGroups {
     pub paragraphs: bool,
     /// Transparency and font size.
     pub look: bool,
+    /// The "Speed 5" readout beside the speed slider.
+    pub speed_label: bool,
 }
 
 impl ControlGroups {
     pub fn for_width(width: f32) -> Self {
         Self {
-            paragraphs: width >= 540.0,
-            look: width >= 760.0,
+            paragraphs: width >= 600.0,
+            look: width >= 900.0,
+            speed_label: width >= 700.0,
         }
+    }
+}
+
+/// The three parts of the control bar's lower row, as x ranges: speed on the left, the
+/// play controls in the middle and the look controls on the right.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowZones {
+    pub left: (f32, f32),
+    pub centre: (f32, f32),
+    pub right: (f32, f32),
+}
+
+/// Splits the row from `left` to `right` so a block `centre_width` wide sits exactly in
+/// the middle, with `gap` kept clear on each side of it. When the row is narrower than
+/// the block, the block starts at the left edge and the side zones are empty.
+pub fn row_zones(left: f32, right: f32, centre_width: f32, gap: f32) -> RowZones {
+    let start = ((left + right - centre_width) / 2.0).max(left);
+    let end = start + centre_width;
+    let right_start = (end + gap).min(right);
+    RowZones {
+        left: (left, (start - gap).max(left)),
+        centre: (start, end),
+        right: (right_start, right),
     }
 }
 
@@ -168,11 +194,11 @@ mod tests {
     #[test]
     fn narrow_windows_drop_the_optional_controls_first() {
         let narrow = ControlGroups::for_width(500.0);
-        assert!(!narrow.paragraphs && !narrow.look);
-        let middle = ControlGroups::for_width(680.0);
-        assert!(middle.paragraphs && !middle.look);
-        let wide = ControlGroups::for_width(800.0);
-        assert!(wide.paragraphs && wide.look);
+        assert!(!narrow.paragraphs && !narrow.look && !narrow.speed_label);
+        let middle = ControlGroups::for_width(750.0);
+        assert!(middle.paragraphs && middle.speed_label && !middle.look);
+        let wide = ControlGroups::for_width(960.0);
+        assert!(wide.paragraphs && wide.speed_label && wide.look);
     }
 
     #[test]
@@ -210,5 +236,25 @@ mod tests {
             TopicState::Current(0.5)
         );
         assert_eq!(topic_state(&starts, 600.0, 450.0, 5), TopicState::Ahead);
+    }
+
+    #[test]
+    fn the_play_controls_sit_in_the_exact_middle() {
+        let zones = row_zones(0.0, 1000.0, 200.0, 10.0);
+        assert_eq!(zones.centre, (400.0, 600.0));
+        assert_eq!(zones.left, (0.0, 390.0));
+        assert_eq!(zones.right, (610.0, 1000.0));
+
+        // Offset rows centre on their own middle.
+        let zones = row_zones(100.0, 500.0, 100.0, 0.0);
+        assert_eq!(zones.centre, (250.0, 350.0));
+    }
+
+    #[test]
+    fn a_row_too_narrow_for_the_play_controls_starts_them_at_the_left() {
+        let zones = row_zones(0.0, 100.0, 150.0, 10.0);
+        assert_eq!(zones.centre, (0.0, 150.0));
+        assert_eq!(zones.left, (0.0, 0.0));
+        assert_eq!(zones.right.0, zones.right.1);
     }
 }
