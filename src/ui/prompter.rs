@@ -81,6 +81,7 @@ impl Stage {
         let [r, g, b, _] = appearance.text_rgba();
         let font_size = appearance.font_size.points();
         let style = TextStyle {
+            font: appearance.font,
             font_size,
             color: egui::Color32::from_rgb(r, g, b),
             cue_color: theme::CUE,

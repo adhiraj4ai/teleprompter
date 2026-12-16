@@ -7,7 +7,7 @@ mod placement;
 mod recent;
 mod state;
 
-pub use appearance::{Appearance, FontSize, Rgb};
+pub use appearance::{Appearance, FontSize, ReadingFont, Rgb};
 pub use mouse::{
     ClickAction, DoubleClickAction, MouseActions, MouseInput, WheelAction, WheelNotches,
 };
@@ -25,6 +25,10 @@ pub struct Settings {
     pub speed: SpeedLevel,
     /// Count 3-2-1 before scrolling starts.
     pub countdown: bool,
+    /// Pause the Reading when the presenter clicks into another app.
+    pub pause_on_blur: bool,
+    /// Carry on when the presenter comes back, after a pause from clicking outside.
+    pub resume_on_focus: bool,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -36,6 +40,8 @@ impl Default for Settings {
             appearance: Appearance::default(),
             speed: SpeedLevel::default(),
             countdown: true,
+            pause_on_blur: true,
+            resume_on_focus: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
         }

@@ -10,12 +10,13 @@ use crate::reading::{Jump, SpeedLevel};
 
 use super::icons::Icon;
 use super::layout::{ScriptLayout, TextStyle};
+use super::menu::{self, MenuItem, keys};
 use super::widgets::IconButton;
 use super::{fonts, prompter, theme};
 use crate::script::{
     ScriptDocument, ScriptFormat, ScriptStats, SourceRun, SourceStyle, highlight_markdown, stats,
 };
-use crate::settings::{Appearance, MouseActions};
+use crate::settings::{Appearance, MouseActions, ReadingFont};
 
 /// What the presenter asked for this frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +35,10 @@ pub enum EditorAction {
     /// Pick a Scroll speed level directly.
     SetSpeed(u8),
     SetCountdown(bool),
+    /// Pause when the presenter clicks into another app.
+    SetPauseOnBlur(bool),
+    /// Carry on when the presenter comes back after an outside-click pause.
+    SetResumeOnFocus(bool),
     Jump(Jump),
     /// Scrub to this fraction (0.0 to 1.0) of the Script.
     Seek(f32),
@@ -136,7 +141,7 @@ pub fn script_popup(
             );
         });
     let markdown = document.format() == ScriptFormat::Markdown;
-    let preview_id = ui.scope_id().with("script-preview");
+    let preview_id = preview_id();
     let mut preview = markdown && ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
     if preview {
         markdown_preview(ui, document.blocks());
@@ -148,7 +153,7 @@ pub fn script_popup(
                     let mut job = if markdown {
                         markdown_job(ui, text.as_str())
                     } else {
-                        plain_job(text.as_str())
+                        plain_job(text.as_str(), fonts::current(ui.ctx()))
                     };
                     job.wrap.max_width = wrap;
                     ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -185,10 +190,7 @@ pub fn script_popup(
                     preview = !preview;
                 }
             });
-        let shortcut = egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::P,
-        );
+        let shortcut = keys::PREVIEW;
         if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
             preview = !preview;
         }
@@ -196,15 +198,33 @@ pub fn script_popup(
     }
 }
 
+/// Where the Script editor keeps whether it shows the Preview, so the menu bar can flip it.
+pub fn preview_id() -> egui::Id {
+    egui::Id::unique("script-preview")
+}
+
+/// Whether the Script editor is showing the Preview.
+pub fn preview_shown(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(preview_id()).unwrap_or(false))
+}
+
+/// Switches the Script editor between editing and the Preview.
+pub fn toggle_preview(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let shown = d.get_temp::<bool>(preview_id()).unwrap_or(false);
+        d.insert_temp(preview_id(), !shown);
+    });
+}
+
 /// Body text size in the Script editor.
 const EDITOR_FONT: f32 = 15.0;
 
 /// A plain-text Script: one even style, nothing interpreted.
-fn plain_job(text: &str) -> egui::text::LayoutJob {
+fn plain_job(text: &str, font: ReadingFont) -> egui::text::LayoutJob {
     egui::text::LayoutJob::single_section(
         text.to_owned(),
         egui::TextFormat::simple(
-            egui::FontId::new(EDITOR_FONT, fonts::family(false, false)),
+            egui::FontId::new(EDITOR_FONT, fonts::family(font, false, false)),
             egui::Color32::from_gray(225),
         ),
     )
@@ -213,6 +233,7 @@ fn plain_job(text: &str) -> egui::text::LayoutJob {
 /// A Markdown Script, styled as it's typed. The parse is cached by the text's hash, so
 /// redrawing without edits doesn't parse again.
 fn markdown_job(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = fonts::current(ui.ctx());
     let hash = egui::util::hash(text);
     let id = egui::Id::unique("script-highlight-cache");
     let runs = ui.data_mut(
@@ -227,16 +248,20 @@ fn markdown_job(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
     );
     let mut job = egui::text::LayoutJob::default();
     for run in runs.iter() {
-        job.append(&text[run.range.clone()], 0.0, source_format(run.style));
+        job.append(
+            &text[run.range.clone()],
+            0.0,
+            source_format(run.style, font),
+        );
     }
     if runs.is_empty() {
-        job.append(text, 0.0, source_format(SourceStyle::default()));
+        job.append(text, 0.0, source_format(SourceStyle::default(), font));
     }
     job
 }
 
 /// How one kind of Markdown source text looks in the editor.
-pub fn source_format(style: SourceStyle) -> egui::TextFormat {
+pub fn source_format(style: SourceStyle, font: ReadingFont) -> egui::TextFormat {
     let size = match style.heading {
         1 => EDITOR_FONT * 1.6,
         2 => EDITOR_FONT * 1.35,
@@ -247,7 +272,7 @@ pub fn source_format(style: SourceStyle) -> egui::TextFormat {
     let family = if style.code && style.heading == 0 {
         egui::FontFamily::Monospace
     } else {
-        fonts::family(bold, style.emphasis)
+        fonts::family(font, bold, style.emphasis)
     };
     let size = if style.code { size * 0.92 } else { size };
     let mut color = if style.heading > 0 {
@@ -290,6 +315,7 @@ fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block]) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let style = TextStyle {
+                font: fonts::current(ui.ctx()),
                 font_size: 20.0,
                 color: egui::Color32::WHITE,
                 cue_color: theme::CUE,
@@ -343,7 +369,7 @@ fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorA
                 .label("Recent")
                 .enabled(!recent.is_empty()),
         );
-        egui::Popup::menu(&recent_button).show(|ui| recent_menu(ui, recent, actions));
+        menu::popup(&recent_button).show(|ui| recent_menu(ui, recent, actions));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let save_as = IconButton::new(Icon::Save, "Save to a new file (⇧⌘S)").label("Save As…");
@@ -365,37 +391,53 @@ pub fn main_menu(
     share: ShareView,
     actions: &mut Vec<EditorAction>,
 ) {
-    for (label, action) in [("New", EditorAction::New), ("Open…", EditorAction::Open)] {
-        if ui.button(label).clicked() {
+    let mut add = |ui: &mut egui::Ui, row: MenuItem<'_>, action: EditorAction| {
+        if menu::item(ui, row).clicked() {
             actions.push(action);
         }
-    }
-    ui.add_enabled_ui(!recent.is_empty(), |ui| {
-        ui.menu_button("Open Recent", |ui| recent_menu(ui, recent, actions));
+    };
+    add(
+        ui,
+        MenuItem::new("New").shortcut(keys::NEW),
+        EditorAction::New,
+    );
+    add(
+        ui,
+        MenuItem::new("Open…").shortcut(keys::OPEN),
+        EditorAction::Open,
+    );
+    let mut recent_actions = Vec::new();
+    menu::submenu(ui, "Open Recent", !recent.is_empty(), |ui| {
+        recent_menu(ui, recent, &mut recent_actions);
     });
-    ui.separator();
-    for (label, action) in [
-        ("Save", EditorAction::Save),
-        ("Save As…", EditorAction::SaveAs),
-    ] {
-        if ui.button(label).clicked() {
-            actions.push(action);
-        }
-    }
-    ui.separator();
-    if ui.button("Screen-share tips").clicked() {
-        actions.push(EditorAction::ShowShareTip);
-    }
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Save").shortcut(keys::SAVE),
+        EditorAction::Save,
+    );
+    add(
+        ui,
+        MenuItem::new("Save As…").shortcut(keys::SAVE_AS),
+        EditorAction::SaveAs,
+    );
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Screen-Share Tips"),
+        EditorAction::ShowShareTip,
+    );
     if share.test_available {
-        let test = ui.add_enabled(!share.test_running, egui::Button::new("Test my share"));
-        if test.clicked() {
-            actions.push(EditorAction::TestShare);
-        }
+        let row = MenuItem::new("Test My Share").enabled(!share.test_running);
+        add(ui, row, EditorAction::TestShare);
     }
-    ui.separator();
-    if ui.button("Quit").clicked() {
-        actions.push(EditorAction::Quit);
-    }
+    menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Quit Teleprompter").shortcut(keys::QUIT),
+        EditorAction::Quit,
+    );
+    actions.extend(recent_actions);
 }
 
 fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
@@ -404,40 +446,24 @@ fn recent_menu(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAc
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let button = ui.button(name).on_hover_text(path.display().to_string());
-        if button.clicked() {
+        let row = menu::item(ui, MenuItem::new(&name)).on_hover_text(path.display().to_string());
+        if row.clicked() {
             actions.push(EditorAction::OpenPath(path.clone()));
         }
     }
-    ui.separator();
-    if ui.button("Clear Recent").clicked() {
+    menu::separator(ui);
+    if menu::item(ui, MenuItem::new("Clear Menu")).clicked() {
         actions.push(EditorAction::ClearRecent);
     }
 }
 
 pub fn shortcuts(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
-    use egui::{Key, KeyboardShortcut, Modifiers};
     let table = [
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S),
-            EditorAction::SaveAs,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::S),
-            EditorAction::Save,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::O),
-            EditorAction::Open,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::N),
-            EditorAction::New,
-        ),
-        (
-            KeyboardShortcut::new(Modifiers::COMMAND, Key::Q),
-            EditorAction::Quit,
-        ),
+        (keys::SAVE_AS, EditorAction::SaveAs),
+        (keys::SAVE, EditorAction::Save),
+        (keys::OPEN, EditorAction::Open),
+        (keys::NEW, EditorAction::New),
+        (keys::QUIT, EditorAction::Quit),
     ];
     ctx.input_mut(|input| {
         for (shortcut, action) in table {

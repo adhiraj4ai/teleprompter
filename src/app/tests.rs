@@ -1048,3 +1048,259 @@ fn the_section_picker_lists_sections_and_goes_to_one() {
     app.handle(EditorAction::GoToSection(7));
     assert_eq!(app.reading().offset(), 300.0);
 }
+
+#[test]
+fn menu_bar_toggles_flip_the_matching_settings() {
+    let mut app = app(FakeDialogs::default());
+    let ctx = egui::Context::default();
+    let mirror = app.appearance().mirror;
+    let on_top = app.appearance().always_on_top;
+
+    app.menu_command(&ctx, MenuCommand::Mirror);
+    app.menu_command(&ctx, MenuCommand::AlwaysOnTop);
+
+    assert_eq!(app.appearance().mirror, !mirror);
+    assert_eq!(app.appearance().always_on_top, !on_top);
+}
+
+#[test]
+fn menu_bar_speed_items_act_like_the_keys() {
+    let mut app = app(FakeDialogs::default());
+    let ctx = egui::Context::default();
+    let before = app.reading().speed().get();
+
+    app.menu_command(&ctx, MenuCommand::Faster);
+
+    assert_eq!(app.reading().speed().get(), before + 1);
+}
+
+#[test]
+fn the_focus_hotkey_shows_the_prompter_and_keeps_click_through() {
+    let mut app = app(FakeDialogs::default());
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.hotkey(HotkeyAction::TogglePrompter);
+    assert!(app.appearance().click_through);
+
+    app.hotkey(HotkeyAction::Focus);
+
+    assert!(app.focus_pending());
+    assert!(app.prompter_visible());
+    assert!(
+        app.appearance().click_through,
+        "click-through is left alone"
+    );
+}
+
+fn auto_pause() -> AutoPause {
+    AutoPause {
+        app_focused: false,
+        unfocused_for: 1.0,
+        already_handled: false,
+        playing: true,
+        click_through: false,
+        enabled: true,
+    }
+}
+
+#[test]
+fn clicking_outside_while_playing_pauses() {
+    assert!(should_auto_pause(auto_pause()));
+}
+
+#[test]
+fn outside_clicks_are_ignored_when_they_should_be() {
+    let cases = [
+        AutoPause {
+            app_focused: true,
+            ..auto_pause()
+        },
+        AutoPause {
+            unfocused_for: 0.05,
+            ..auto_pause()
+        },
+        AutoPause {
+            already_handled: true,
+            ..auto_pause()
+        },
+        AutoPause {
+            playing: false,
+            ..auto_pause()
+        },
+        AutoPause {
+            click_through: true,
+            ..auto_pause()
+        },
+        AutoPause {
+            enabled: false,
+            ..auto_pause()
+        },
+    ];
+    for case in cases {
+        assert!(!should_auto_pause(case), "{case:?}");
+    }
+}
+
+#[test]
+fn the_reading_pauses_once_focus_has_been_away_a_moment() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert!(app.reading().is_animating());
+    app.on_focus(true, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(app.reading().is_animating(), "not straight away");
+    app.on_focus(false, 1.5);
+    assert!(!app.reading().is_animating());
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.contains("clicked outside"))
+    );
+}
+
+#[test]
+fn a_quick_hop_between_the_apps_own_windows_does_not_pause() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert!(app.reading().is_animating());
+    app.on_focus(true, 0.0);
+    app.on_focus(false, 1.0);
+    app.on_focus(true, 1.1);
+    app.on_focus(false, 5.0);
+    app.on_focus(false, 5.1);
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn playing_on_while_away_is_not_paused_again() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert!(app.reading().is_animating());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(!app.reading().is_animating());
+    app.handle(EditorAction::TogglePlay);
+    app.on_focus(false, 2.0);
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn the_pause_on_outside_click_setting_can_be_turned_off() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert!(app.reading().is_animating());
+    app.handle(EditorAction::SetPauseOnBlur(false));
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(app.reading().is_animating());
+    assert!(!app.settings().pause_on_blur);
+}
+
+#[test]
+fn click_through_keeps_reading_when_focus_moves_away() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    assert!(app.reading().is_animating());
+    app.hotkey(HotkeyAction::ToggleClickThrough);
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(app.reading().is_animating());
+}
+
+fn auto_resume() -> AutoResume {
+    AutoResume {
+        came_back: true,
+        paused_by_blur: true,
+        still_paused: true,
+        enabled: true,
+    }
+}
+
+#[test]
+fn coming_back_after_an_outside_click_pause_carries_on() {
+    assert!(should_auto_resume(auto_resume()));
+    for case in [
+        AutoResume {
+            came_back: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            paused_by_blur: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            still_paused: false,
+            ..auto_resume()
+        },
+        AutoResume {
+            enabled: false,
+            ..auto_resume()
+        },
+    ] {
+        assert!(!should_auto_resume(case), "{case:?}");
+    }
+}
+
+#[test]
+fn the_reading_carries_on_when_focus_comes_back() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(!app.reading().is_animating());
+
+    app.on_focus(true, 3.0);
+
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn a_pause_the_presenter_chose_stays_paused_when_focus_comes_back() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::TogglePlay);
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+}
+
+#[test]
+fn carrying_on_when_back_can_be_turned_off() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::SetResumeOnFocus(false));
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+    assert!(!app.settings().resume_on_focus);
+}
+
+#[test]
+fn moving_the_reading_while_away_means_no_carrying_on() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    app.on_focus(true, 3.0);
+    assert!(!app.reading().is_animating());
+}
+
+#[test]
+fn clicking_play_to_come_back_plays_once_without_a_second_toggle() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    // The click lands on Play in the same frame focus comes back.
+    app.handle(EditorAction::TogglePlay);
+    app.on_focus(true, 3.0);
+    assert!(app.reading().is_animating());
+}
+
+#[test]
+fn the_pause_notice_says_how_it_will_carry_on() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.on_focus(false, 0.0);
+    app.on_focus(false, 1.0);
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.ends_with("Click back to resume."))
+    );
+    app.on_focus(true, 3.0);
+    let texts = notice_texts(&app);
+    assert!(!texts.iter().any(|t| t.starts_with("Paused")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Resumed."), "{texts:?}");
+}

@@ -19,6 +19,7 @@ use super::chrome::{
 };
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
 use super::icons::{self, Icon};
+use super::menu_bar::MenuCommand;
 use super::notices::Notices;
 use super::prompter::{PrompterEvent, PrompterOutput, PrompterView, Stage};
 use super::settings_panel::{self, SettingsTab, SettingsView};
@@ -42,6 +43,8 @@ pub struct PlayerView<'a, Next> {
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
+    pub pause_on_blur: bool,
+    pub resume_on_focus: bool,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
@@ -140,6 +143,12 @@ pub struct Player {
     placement: Option<Placement>,
     dragging: bool,
     started: bool,
+    /// A text field in any of the windows had the keyboard last frame.
+    typing: bool,
+    /// The focus hotkey was pressed: flash the window's outline on the next frame.
+    flash_requested: bool,
+    /// When the focus flash started, in egui time.
+    flash_started: Option<f64>,
 }
 
 impl Player {
@@ -167,6 +176,35 @@ impl Player {
         self.popups
     }
 
+    /// Briefly outlines the window in orange, to show the focus hotkey worked.
+    pub fn flash_focus(&mut self) {
+        self.flash_requested = true;
+    }
+
+    pub fn topics_shown(&self) -> bool {
+        self.show_topics
+    }
+
+    /// A text field in any window has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.typing
+    }
+
+    /// Carries out a menu-bar command that belongs to the window rather than the app.
+    pub fn menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+        match command {
+            MenuCommand::Topics => self.show_topics = !self.show_topics,
+            MenuCommand::Script => self.popups.script = !self.popups.script,
+            MenuCommand::Settings => self.popups.settings = true,
+            MenuCommand::Minimise => minimise(ctx),
+            MenuCommand::Preview => {
+                self.popups.script = true;
+                editor::toggle_preview(ctx);
+            }
+            _ => {}
+        }
+    }
+
     pub fn show<Next>(
         &mut self,
         ui: &mut egui::Ui,
@@ -189,6 +227,7 @@ impl Player {
             }
         }
         set_title(&ctx, view.document);
+        self.typing = ctx.egui_wants_keyboard_input();
         super::hotkeys::capture_keys(&ctx, &mut out.actions);
         editor::shortcuts(&ctx, &mut out.actions);
         editor::dropped_files(&ctx, &mut out.actions);
@@ -233,6 +272,7 @@ impl Player {
                     egui::Color32::from_rgba_unmultiplied(r, g, b, a),
                 );
 
+                self.paint_focus_flash(ui, rect);
                 let show_topics = self.show_topics && rect.width() >= 520.0;
                 let topics_width = if show_topics {
                     (rect.width() * 0.23).clamp(175.0, 225.0)
@@ -306,18 +346,18 @@ impl Player {
 
     /// ⌘E opens Script, ⌘, opens Settings, Escape closes open pop-ups.
     fn popup_shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
+        use egui::Key;
         ctx.input_mut(|input| {
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::E)) {
+            if input.consume_shortcut(&super::menu::keys::SCRIPT) {
                 self.popups.script = !self.popups.script;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma)) {
+            if input.consume_shortcut(&super::menu::keys::SETTINGS) {
                 self.popups.settings = !self.popups.settings;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::T)) {
+            if input.consume_shortcut(&super::menu::keys::TOPICS) {
                 self.show_topics = !self.show_topics;
             }
-            if input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::M)) {
+            if input.consume_shortcut(&super::menu::keys::MINIMISE) {
                 minimise(ctx);
             }
         });
@@ -359,6 +399,7 @@ impl Player {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.script_always_on_top = Some(view.appearance.always_on_top);
                 }
+                self.typing |= popup_ctx.egui_wants_keyboard_input();
                 editor::shortcuts(&popup_ctx, actions);
                 editor::dropped_files(&popup_ctx, actions);
                 self.popup_shortcuts(&popup_ctx);
@@ -395,6 +436,8 @@ impl Player {
             );
             let settings = SettingsView {
                 reading: view.reading,
+                pause_on_blur: view.pause_on_blur,
+                resume_on_focus: view.resume_on_focus,
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,
@@ -411,6 +454,7 @@ impl Player {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.settings_always_on_top = Some(view.appearance.always_on_top);
                 }
+                self.typing |= popup_ctx.egui_wants_keyboard_input();
                 self.popup_shortcuts(&popup_ctx);
                 popup_title_bar(ui, "Settings");
                 let frame = egui::Frame::new()
@@ -430,6 +474,29 @@ impl Player {
             self.settings_place.closed();
             self.settings_always_on_top = None;
         }
+    }
+
+    /// An orange outline that fades out after the focus hotkey.
+    fn paint_focus_flash(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let now = ui.input(|i| i.time);
+        if std::mem::take(&mut self.flash_requested) {
+            self.flash_started = Some(now);
+        }
+        let Some(started) = self.flash_started else {
+            return;
+        };
+        let strength = focus_flash_strength(now - started);
+        if strength <= 0.0 {
+            self.flash_started = None;
+            return;
+        }
+        ui.painter().rect_stroke(
+            rect.shrink(1.5),
+            10.0,
+            egui::Stroke::new(3.0, theme::ACCENT.gamma_multiply(strength)),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().request_repaint();
     }
 
     /// Menu, topics toggle, name, share status and pop-up toggles; dragging moves the window.
@@ -491,7 +558,7 @@ impl Player {
             Icon::Menu,
             "Menu: open, save, share tips, quit",
         ));
-        egui::Popup::menu(&menu).show(|ui| {
+        super::menu::popup(&menu).show(|ui| {
             editor::main_menu(ui, view.recent, view.share, &mut out.actions);
         });
         let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")
@@ -1214,6 +1281,17 @@ fn popup_title_bar(ui: &mut egui::Ui, title: &str) {
         });
 }
 
+/// How long the focus outline lasts, in seconds.
+const FOCUS_FLASH_SECONDS: f64 = 0.9;
+
+/// How strong the focus outline is `elapsed` seconds in: full at first, gone at the end.
+fn focus_flash_strength(elapsed: f64) -> f32 {
+    if elapsed < 0.0 {
+        return 0.0;
+    }
+    (1.0 - elapsed / FOCUS_FLASH_SECONDS).clamp(0.0, 1.0) as f32
+}
+
 fn minimise(ctx: &egui::Context) {
     ctx.send_viewport_cmd_to(
         egui::ViewportId::ROOT,
@@ -1412,6 +1490,14 @@ mod tests {
         assert_eq!(builder.title_shown, Some(false));
         assert_eq!(theme::POPUP_TITLE_FILL.a(), 255);
         assert_eq!(theme::POPUP_FILL.a(), 255);
+    }
+
+    #[test]
+    fn the_focus_outline_fades_out() {
+        assert_eq!(focus_flash_strength(0.0), 1.0);
+        assert!(focus_flash_strength(0.45) > 0.4 && focus_flash_strength(0.45) < 0.6);
+        assert_eq!(focus_flash_strength(FOCUS_FLASH_SECONDS), 0.0);
+        assert_eq!(focus_flash_strength(5.0), 0.0);
     }
 
     #[test]

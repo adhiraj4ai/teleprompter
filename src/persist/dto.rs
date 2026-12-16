@@ -11,7 +11,7 @@ use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::SpeedLevel;
 use crate::settings::{
     AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
-    RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
+    ReadingFont, RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,6 +26,7 @@ pub struct SettingsFile {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct PrompterSection {
+    font: String,
     font_size: f32,
     text_color: HexColor,
     background_color: HexColor,
@@ -40,6 +41,8 @@ struct PrompterSection {
 struct ReadingSection {
     speed: u8,
     countdown: bool,
+    pause_on_blur: bool,
+    resume_on_focus: bool,
 }
 
 /// `action = "Ctrl+Alt+Space"`, with `""` for no hotkey. Actions left out keep their
@@ -233,6 +236,7 @@ impl From<&Settings> for SettingsFile {
         let a = &settings.appearance;
         Self {
             prompter: PrompterSection {
+                font: a.font.key_name().to_owned(),
                 font_size: a.font_size.points(),
                 text_color: HexColor(a.text_color),
                 background_color: HexColor(a.background_color),
@@ -244,6 +248,8 @@ impl From<&Settings> for SettingsFile {
             reading: ReadingSection {
                 speed: settings.speed.get(),
                 countdown: settings.countdown,
+                pause_on_blur: settings.pause_on_blur,
+                resume_on_focus: settings.resume_on_focus,
             },
             mouse: settings.mouse.into(),
             hotkeys: HotkeysSection(settings.hotkeys.clone()),
@@ -255,6 +261,7 @@ impl From<SettingsFile> for Settings {
     fn from(file: SettingsFile) -> Self {
         let p = file.prompter;
         let mut appearance = Appearance {
+            font: ReadingFont::from_key(&p.font),
             font_size: FontSize::new(p.font_size),
             text_color: p.text_color.0,
             background_color: p.background_color.0,
@@ -269,6 +276,8 @@ impl From<SettingsFile> for Settings {
             appearance,
             speed: SpeedLevel::new(file.reading.speed),
             countdown: file.reading.countdown,
+            pause_on_blur: file.reading.pause_on_blur,
+            resume_on_focus: file.reading.resume_on_focus,
             mouse: file.mouse.into(),
             hotkeys: file.hotkeys.0,
         }
@@ -529,5 +538,70 @@ faster = \"Ctrl+Banana\"
             serde_json::from_str::<StateFile>(r#"{"recent":[],"share_tip_seen":true}"#).unwrap(),
         );
         assert_eq!(old.layout, WindowLayout::default());
+    }
+
+    #[test]
+    fn an_older_settings_file_without_the_focus_hotkey_gets_its_default() {
+        let file: SettingsFile = toml::from_str(
+            "[hotkeys]
+play_pause = \"Ctrl+Alt+Space\"
+",
+        )
+        .expect("an older file still parses");
+        let hotkeys = Settings::from(file).hotkeys;
+        assert_eq!(
+            hotkeys.get(HotkeyAction::Focus),
+            Some(HotkeyAction::Focus.default_binding())
+        );
+    }
+
+    #[test]
+    fn an_older_settings_file_pauses_on_outside_clicks_by_default() {
+        let file: SettingsFile = toml::from_str(
+            "[reading]
+speed = 4
+countdown = false
+",
+        )
+        .expect("an older file still parses");
+        let settings = Settings::from(file);
+        assert!(settings.pause_on_blur);
+        assert!(settings.resume_on_focus);
+        assert!(!settings.countdown);
+    }
+
+    #[test]
+    fn turning_off_pause_on_outside_clicks_is_remembered() {
+        let settings = Settings {
+            pause_on_blur: false,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert!(!Settings::from(back).pause_on_blur);
+    }
+
+    #[test]
+    fn the_reading_font_is_remembered() {
+        let mut settings = Settings::default();
+        settings.appearance.font = ReadingFont::Serif;
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        assert!(text.contains("font = \"serif\""), "{text}");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert_eq!(Settings::from(back).appearance.font, ReadingFont::Serif);
+    }
+
+    #[test]
+    fn older_or_unknown_font_settings_get_atkinson_hyperlegible() {
+        let old: SettingsFile = toml::from_str("[prompter]\nfont_size = 50.0\n").expect("parses");
+        assert_eq!(
+            Settings::from(old).appearance.font,
+            ReadingFont::Hyperlegible
+        );
+        let odd: SettingsFile = toml::from_str("[prompter]\nfont = \"comic\"\n").expect("parses");
+        assert_eq!(
+            Settings::from(odd).appearance.font,
+            ReadingFont::Hyperlegible
+        );
     }
 }

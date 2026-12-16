@@ -37,6 +37,11 @@ impl Notices {
         self.items.push(Notice { level, text });
     }
 
+    /// Takes away notices starting with `prefix`, such as one that no longer applies.
+    pub fn dismiss_matching(&mut self, prefix: &str) {
+        self.items.retain(|n| !n.text.starts_with(prefix));
+    }
+
     pub fn items(&self) -> &[Notice] {
         &self.items
     }

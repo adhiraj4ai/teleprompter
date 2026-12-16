@@ -16,18 +16,113 @@ use crate::hotkeys::{
 };
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
-use crate::reading::{Anchors, Command, Jump, Reading, SpeedLevel};
+use crate::reading::{Anchors, Command, Jump, Phase, Reading, SpeedLevel};
 use crate::script::{
     ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
 };
 use crate::settings::{AppState, Appearance, FontSize, MouseActions, Placement, Settings};
 use crate::ui::editor::{self, EditorAction, PendingChoice};
+use crate::ui::menu_bar::{self, MenuCommand};
+use crate::ui::native_menu::{MenuState, NativeMenu};
 use crate::ui::player::{self, Player, PlayerView};
 use crate::ui::prompter::PrompterEvent;
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
 const MAX_FRAME_SECONDS: f32 = 0.1;
+
+/// How many frames the focus hotkey keeps asking the OS to bring the window forward.
+const FOCUS_FRAMES: u8 = 3;
+
+/// How long all the app's windows must be without focus before the Reading pauses.
+/// Moving between the app's own windows passes through a moment with none focused.
+const BLUR_GRACE_SECONDS: f64 = 0.25;
+
+/// Tracks a stretch of time in which none of the app's windows has focus.
+#[derive(Debug, Default)]
+struct BlurWatch {
+    since: Option<f64>,
+    /// This stretch has already paused the Reading, so playing on isn't undone.
+    handled: bool,
+    /// The Reading is paused because of this stretch, so coming back may carry on.
+    paused: bool,
+}
+
+impl BlurWatch {
+    /// Updates the stretch and returns when it started, if one is under way.
+    fn update(&mut self, app_focused: bool, now: f64) -> Option<f64> {
+        if app_focused {
+            self.since = None;
+            self.handled = false;
+        } else if self.since.is_none() {
+            self.since = Some(now);
+        }
+        self.since
+    }
+}
+
+/// Everything the pause-on-outside-click rule looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoPause {
+    pub app_focused: bool,
+    pub unfocused_for: f64,
+    pub already_handled: bool,
+    pub playing: bool,
+    pub click_through: bool,
+    pub enabled: bool,
+}
+
+/// Pause when the setting is on, the Script is moving, click-through is off (it's
+/// meant for clicking behind the window) and focus has been in another app for a
+/// moment. Only once per trip away, so playing on from a hotkey isn't undone.
+pub fn should_auto_pause(state: AutoPause) -> bool {
+    state.enabled
+        && state.playing
+        && !state.click_through
+        && !state.app_focused
+        && !state.already_handled
+        && state.unfocused_for >= BLUR_GRACE_SECONDS
+}
+
+/// Shown when clicking outside pauses the Reading.
+const PAUSED_NOTICE: &str = "Paused: you clicked outside.";
+/// Shown when coming back carries on.
+const RESUMED_NOTICE: &str = "Resumed.";
+
+/// Actions after which a pause from clicking outside is the presenter's to undo, not
+/// the app's: playing or pausing, moving the Reading, or changing the Script.
+fn touches_the_reading(action: &EditorAction) -> bool {
+    matches!(
+        action,
+        EditorAction::TogglePlay
+            | EditorAction::Seek(_)
+            | EditorAction::GoToSection(_)
+            | EditorAction::Jump(_)
+            | EditorAction::Resume
+            | EditorAction::TextChanged
+            | EditorAction::New
+            | EditorAction::Open
+            | EditorAction::OpenPath(_)
+    )
+}
+
+/// Everything the carry-on-when-back rule looks at.
+#[derive(Debug, Clone, Copy)]
+pub struct AutoResume {
+    /// Focus has just come back to one of the app's windows.
+    pub came_back: bool,
+    /// The last pause came from clicking outside, not from the presenter.
+    pub paused_by_blur: bool,
+    /// Nothing has started the Reading again since.
+    pub still_paused: bool,
+    pub enabled: bool,
+}
+
+/// Carry on only after a pause the app made itself: a pause the presenter chose, or a
+/// Reading they've already restarted or stopped, is left alone.
+pub fn should_auto_resume(state: AutoResume) -> bool {
+    state.enabled && state.came_back && state.paused_by_blur && state.still_paused
+}
 
 /// Changed settings are written at most this often while the app runs, and always on exit.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
@@ -52,7 +147,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-            crate::ui::fonts::install(&cc.egui_ctx);
+            let font_report = crate::ui::fonts::install(&cc.egui_ctx);
             crate::ui::theme::install(&cc.egui_ctx);
             let store: Box<dyn Store> = match FileStore::in_config_dir() {
                 Some(store) => Box::new(store),
@@ -71,10 +166,22 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 share_safety: Os::current().share_safety(),
                 share_tester: crate::platform::share_tester(),
             });
+            if font_report.unavailable.contains(&app.appearance.font) {
+                app.report_error(format!(
+                    "The font {} isn't on this computer, so the Script uses Atkinson Hyperlegible.",
+                    app.appearance.font.label()
+                ));
+            }
             if let Some(err) = hotkey_error {
                 app.report_error(format!(
                     "Global hotkeys are unavailable ({err}). The app still works with its own controls."
                 ));
+            }
+            match crate::ui::native_menu::NativeMenu::install(&cc.egui_ctx) {
+                Ok(menu) => app.menu = Some(menu),
+                Err(err) => app.report_error(format!(
+                    "The menu bar could not be set up ({err}). The app's own menus still work."
+                )),
             }
             if let Some(path) = initial_script {
                 app.open_path(&path);
@@ -136,6 +243,16 @@ pub struct TeleprompterApp {
     saved_settings: Settings,
     saved_state: AppState,
     last_save: Option<Instant>,
+    /// The macOS menu bar, once it's set up. Tests and other platforms run without it.
+    menu: Option<NativeMenu>,
+    /// Frames left in which to keep bringing the window forward.
+    focus_frames: u8,
+    /// Pause when the presenter clicks into another app.
+    pause_on_blur: bool,
+    /// Carry on when the presenter comes back after an outside-click pause.
+    resume_on_focus: bool,
+    /// Whether, and since when, none of the app's windows has had focus.
+    blur: BlurWatch,
 }
 
 impl TeleprompterApp {
@@ -161,6 +278,8 @@ impl TeleprompterApp {
             document: ScriptDocument::new_untitled(),
             edit_buffer: String::new(),
             reading: Reading::new(launch.speed, launch.countdown),
+            pause_on_blur: launch.pause_on_blur,
+            resume_on_focus: launch.resume_on_focus,
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
@@ -184,6 +303,9 @@ impl TeleprompterApp {
             state,
             saved_settings: settings,
             last_save: None,
+            menu: None,
+            focus_frames: 0,
+            blur: BlurWatch::default(),
         }
     }
 
@@ -197,6 +319,8 @@ impl TeleprompterApp {
             appearance: self.appearance.clone(),
             speed: self.reading.speed(),
             countdown: self.reading.countdown_enabled(),
+            pause_on_blur: self.pause_on_blur,
+            resume_on_focus: self.resume_on_focus,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
         }
@@ -273,6 +397,9 @@ impl TeleprompterApp {
 
     /// Carries out a global hotkey's action.
     pub fn hotkey(&mut self, action: HotkeyAction) {
+        if action != HotkeyAction::Focus {
+            self.blur.paused = false;
+        }
         let command = match action {
             HotkeyAction::PlayPause => Command::TogglePlay,
             HotkeyAction::Faster => Command::Faster,
@@ -289,8 +416,40 @@ impl TeleprompterApp {
                 self.prompter_visible = !self.prompter_visible;
                 return;
             }
+            HotkeyAction::Focus => {
+                self.request_focus();
+                return;
+            }
         };
         self.reading.apply(command, &self.anchors, self.end_offset);
+    }
+
+    /// Brings the Prompter to the front with the keyboard, showing it if it was hidden.
+    /// Click-through stays as it was: it only lets the mouse through, so keys still work.
+    pub fn request_focus(&mut self) {
+        self.prompter_visible = true;
+        self.focus_frames = FOCUS_FRAMES;
+        self.player.flash_focus();
+    }
+
+    /// Whether the window is still being brought forward.
+    pub fn focus_pending(&self) -> bool {
+        self.focus_frames > 0
+    }
+
+    /// Sends the window commands that bring it forward. Repeated for a few frames,
+    /// because a minimised window has to be restored before it can take focus.
+    fn bring_forward(&mut self, ctx: &egui::Context) {
+        if self.focus_frames == 0 {
+            return;
+        }
+        self.focus_frames -= 1;
+        let root = egui::ViewportId::ROOT;
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Visible(true));
+        // On macOS this also activates the app, taking focus from whichever app had it.
+        ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Focus);
+        ctx.request_repaint();
     }
 
     /// Rebinds `action`, first explaining a permission the binding needs.
@@ -408,6 +567,10 @@ impl TeleprompterApp {
     }
 
     pub fn handle(&mut self, action: EditorAction) {
+        if touches_the_reading(&action) {
+            // The presenter took over, so coming back won't carry on by itself.
+            self.blur.paused = false;
+        }
         match action {
             EditorAction::Open => self.request(Next::OpenPicked),
             EditorAction::OpenPath(path) => self.request(Next::OpenPath(path)),
@@ -431,6 +594,8 @@ impl TeleprompterApp {
                 }
             }
             EditorAction::SetCountdown(enabled) => self.reading.set_countdown_enabled(enabled),
+            EditorAction::SetPauseOnBlur(enabled) => self.pause_on_blur = enabled,
+            EditorAction::SetResumeOnFocus(enabled) => self.resume_on_focus = enabled,
             EditorAction::Jump(jump) => self.reading.jump(jump, &self.anchors, self.end_offset),
             EditorAction::FontLarger => {
                 self.appearance.font_size = self.appearance.font_size.larger()
@@ -569,6 +734,7 @@ impl TeleprompterApp {
     }
 
     fn replace_document(&mut self, document: ScriptDocument) {
+        self.blur.paused = false;
         self.edit_buffer = document.text().to_owned();
         self.document = document;
         self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
@@ -642,6 +808,106 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// Pauses the Reading once the presenter has clicked into another app.
+    fn watch_focus(&mut self, ctx: &egui::Context) {
+        let focused = |id| ctx.input_for(id, |i| i.viewport().focused) == Some(true);
+        let popups = self.player.popups();
+        let app_focused = focused(egui::ViewportId::ROOT)
+            || (popups.script && focused(player::script_viewport_id()))
+            || (popups.settings && focused(player::settings_viewport_id()));
+        let now = ctx.input(|i| i.time);
+        self.on_focus(app_focused, now);
+        if !app_focused && self.reading.is_animating() && !self.blur.handled {
+            ctx.request_repaint_after(Duration::from_secs_f64(BLUR_GRACE_SECONDS));
+        }
+    }
+
+    /// Notes whether any of the app's windows has focus at `now` (seconds), pausing the
+    /// Reading the first time it's been away long enough.
+    pub fn on_focus(&mut self, app_focused: bool, now: f64) {
+        let came_back = app_focused && self.blur.since.is_some();
+        let resume = should_auto_resume(AutoResume {
+            came_back,
+            paused_by_blur: self.blur.paused,
+            still_paused: matches!(self.reading.phase(), Phase::Paused | Phase::Idle),
+            enabled: self.resume_on_focus,
+        });
+        if came_back {
+            self.blur.paused = false;
+        }
+        if resume {
+            self.reading.play();
+            self.notices.dismiss_matching(PAUSED_NOTICE);
+            self.notices.info(RESUMED_NOTICE);
+        }
+        let since = self.blur.update(app_focused, now);
+        let pause = should_auto_pause(AutoPause {
+            app_focused,
+            unfocused_for: since.map_or(0.0, |since| now - since),
+            already_handled: self.blur.handled,
+            playing: self.reading.is_animating(),
+            click_through: self.appearance.click_through,
+            enabled: self.pause_on_blur,
+        });
+        if pause {
+            self.blur.handled = true;
+            self.blur.paused = true;
+            self.reading.pause();
+            self.notices.dismiss_matching(RESUMED_NOTICE);
+            let how = if self.resume_on_focus {
+                "Click back to resume."
+            } else {
+                "Press Space or Play to go on."
+            };
+            self.notices.info(format!("{PAUSED_NOTICE} {how}"));
+        }
+    }
+
+    /// Carries out what was picked in the menu bar, then updates its checkmarks.
+    fn run_menu_bar(&mut self, ctx: &egui::Context) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        let commands = menu.poll();
+        for command in commands {
+            self.menu_command(ctx, command);
+        }
+        let state = MenuState {
+            topics: self.player.topics_shown(),
+            preview: editor::preview_shown(ctx),
+            preview_available: self.document.format() == crate::script::ScriptFormat::Markdown,
+            mirror: self.appearance.mirror,
+            always_on_top: self.appearance.always_on_top,
+            typing: self.player.typing(),
+            recent: self.state.recent.paths().to_vec(),
+        };
+        if let Some(menu) = self.menu.as_mut() {
+            menu.sync(&state);
+        }
+    }
+
+    /// One menu-bar command: the same action as the matching button or key.
+    pub fn menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
+        if let Some(action) = menu_bar::editor_action(command, self.state.recent.paths()) {
+            self.handle(action);
+            return;
+        }
+        match command {
+            MenuCommand::Mirror => {
+                let mut appearance = self.appearance.clone();
+                appearance.mirror = !appearance.mirror;
+                self.handle(EditorAction::SetAppearance(appearance));
+            }
+            MenuCommand::AlwaysOnTop => {
+                let mut appearance = self.appearance.clone();
+                appearance.always_on_top = !appearance.always_on_top;
+                self.handle(EditorAction::SetAppearance(appearance));
+            }
+            MenuCommand::Focus => self.request_focus(),
+            other => self.player.menu_command(ctx, other),
+        }
+    }
+
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested && !self.quit_confirmed {
@@ -661,6 +927,8 @@ impl eframe::App for TeleprompterApp {
         self.reading
             .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
+        crate::ui::fonts::set_current(&ctx, self.appearance.font);
+        self.run_menu_bar(&ctx);
         let topics = self.section_topics();
         let view = PlayerView {
             document: &self.document,
@@ -668,6 +936,8 @@ impl eframe::App for TeleprompterApp {
             appearance: &self.appearance,
             mouse: self.mouse,
             hotkeys: &self.hotkeys,
+            pause_on_blur: self.pause_on_blur,
+            resume_on_focus: self.resume_on_focus,
             visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,
@@ -706,7 +976,9 @@ impl eframe::App for TeleprompterApp {
         } else {
             self.exclusion.forget(player::settings_viewport_id());
         }
+        self.watch_focus(&ctx);
         self.run_hotkeys();
+        self.bring_forward(&ctx);
         self.poll_share_test();
         if self.share_test.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));

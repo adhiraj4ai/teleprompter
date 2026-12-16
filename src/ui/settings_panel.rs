@@ -7,10 +7,12 @@ use crate::hotkeys::{Bindings, HotkeyAction};
 use crate::platform::ShareSafety;
 use crate::reading::{Reading, SpeedLevel};
 use crate::settings::{
-    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Rgb, WheelAction,
+    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, ReadingFont,
+    Rgb, WheelAction,
 };
 
 use super::editor::{EditorAction, ShareView};
+use super::menu;
 use super::widgets::{Switch, Tab, ThinSlider};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,6 +47,8 @@ impl SettingsTab {
 
 pub struct SettingsView<'a> {
     pub reading: &'a Reading,
+    pub pause_on_blur: bool,
+    pub resume_on_focus: bool,
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
@@ -71,7 +75,7 @@ pub fn popup(
         .auto_shrink([false, false])
         .show(ui, |ui| match tab {
             SettingsTab::Look => look(ui, view.appearance, view.hotkeys, actions),
-            SettingsTab::Reading => reading(ui, view.reading, actions),
+            SettingsTab::Reading => reading(ui, view, actions),
             SettingsTab::Mouse => mouse(ui, view.mouse, actions),
             SettingsTab::Hotkeys => super::hotkeys::controls(ui, view.hotkeys, actions),
             SettingsTab::Share => share(ui, view.share, actions),
@@ -109,6 +113,28 @@ fn look(
             edited.set_transparency(percent / 100.0);
             ui.end_row();
 
+            ui.label("Font");
+            egui::ComboBox::from_id_salt("reading-font")
+                .selected_text(edited.font.label())
+                .popup_style(menu::style_modifier())
+                .show_ui(ui, |ui| {
+                    for font in ReadingFont::ALL {
+                        let here = super::fonts::available(ui.ctx(), font);
+                        let label = if here {
+                            font.label().to_owned()
+                        } else {
+                            format!("{} (not on this computer)", font.label())
+                        };
+                        let row = menu::MenuItem::new(&label)
+                            .checked(edited.font == font)
+                            .enabled(here);
+                        if menu::item(ui, row).clicked() {
+                            edited.font = font;
+                        }
+                    }
+                });
+            ui.end_row();
+
             ui.label("Text colour");
             color_picker(ui, &mut edited.text_color);
             ui.end_row();
@@ -120,9 +146,10 @@ fn look(
             ui.label("Position");
             egui::ComboBox::from_id_salt("placement")
                 .selected_text(edited.placement.label())
+                .popup_style(menu::style_modifier())
                 .show_ui(ui, |ui| {
                     for preset in Placement::PRESETS {
-                        ui.selectable_value(&mut edited.placement, preset, preset.label());
+                        menu::choice(ui, &mut edited.placement, preset, preset.label());
                     }
                 });
             ui.end_row();
@@ -145,7 +172,8 @@ fn look(
     }
 }
 
-fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
+fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorAction>) {
+    let reading = view.reading;
     egui::Grid::new("reading")
         .num_columns(2)
         .spacing([12.0, 10.0])
@@ -173,12 +201,34 @@ fn reading(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>
     {
         actions.push(EditorAction::SetCountdown(countdown));
     }
+    let mut pause = view.pause_on_blur;
+    let switch = ui
+        .add(Switch::new(&mut pause, "Pause when I click outside"))
+        .on_hover_text(
+            "Clicking into another app pauses the Script. Not while click-through is on.",
+        );
+    if switch.changed() {
+        actions.push(EditorAction::SetPauseOnBlur(pause));
+    }
+    ui.add_enabled_ui(view.pause_on_blur, |ui| {
+        let mut resume = view.resume_on_focus;
+        let switch = ui
+            .add(Switch::new(&mut resume, "Carry on when I come back"))
+            .on_hover_text(
+                "After a pause from clicking outside, the Script moves again as soon as \
+                 Teleprompter has focus. A pause you made yourself stays paused.",
+            );
+        if switch.changed() {
+            actions.push(EditorAction::SetResumeOnFocus(resume));
+        }
+    });
     ui.add_space(8.0);
     ui.label(
         egui::RichText::new(
             "Keys while the Prompter has focus: Space plays or pauses, ←/→ move a \
              paragraph, ⇧←/⇧→ a topic, Home goes to the top, ↑/↓ change speed, \
-             ⌘+/⌘− change the font size.",
+             ⌘+/⌘− change the font size. From any app, the Focus Teleprompter \
+             hotkey (⌃⌥F unless changed under Hotkeys) brings it to the front.",
         )
         .weak(),
     );
@@ -265,9 +315,10 @@ fn choice<T: Copy + PartialEq>(
     ui.label(label);
     egui::ComboBox::from_id_salt(label)
         .selected_text(name(*value))
+        .popup_style(menu::style_modifier())
         .show_ui(ui, |ui| {
             for &option in options {
-                ui.selectable_value(value, option, name(option));
+                menu::choice(ui, value, option, name(option));
             }
         });
     ui.end_row();
