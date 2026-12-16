@@ -1,62 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFB15C"/>
-      <stop offset="0.55" stop-color="#FF8A1F"/>
-      <stop offset="1" stop-color="#E5640A"/>
+      <stop offset="0" stop-color="#FFA640"/>
+      <stop offset="1" stop-color="#F06A00"/>
     </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2B2D35"/>
-      <stop offset="1" stop-color="#121318"/>
-    </linearGradient>
-    <linearGradient id="lines" gradientUnits="userSpaceOnUse" x1="0" y1="330" x2="0" y2="800">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.12"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.75"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/>
-    </linearGradient>
-    <radialGradient id="lens" cx="0.4" cy="0.35" r="0.7">
-      <stop offset="0" stop-color="#5B6F92"/>
-      <stop offset="0.45" stop-color="#1D2433"/>
-      <stop offset="1" stop-color="#07090D"/>
-    </radialGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#5A2400" flood-opacity="0.45"/>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.35"/>
     </filter>
-    <clipPath id="panel"><rect x="214" y="300" width="596" height="520" rx="64"/></clipPath>
   </defs>
-
-  <!-- tile, Big Sur proportions: 824 px with a soft drop shadow -->
-  <rect x="100" y="114" width="824" height="824" rx="185" fill="#000" opacity="0.28"/>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
-  <path d="M285 100 H739 A185 185 0 0 1 924 285 V420 Q512 330 100 420 V285 A185 185 0 0 1 285 100 Z"
-        fill="url(#sheen)"/>
-
-  <!-- the webcam the presenter looks at -->
-  <circle cx="512" cy="208" r="46" fill="#3A1A04" opacity="0.35"/>
-  <circle cx="512" cy="204" r="40" fill="url(#lens)" stroke="#1A0E05" stroke-width="6"/>
-  <circle cx="498" cy="190" r="11" fill="#FFFFFF" opacity="0.55"/>
-
-  <!-- the prompter glass -->
-  <g filter="url(#shadow)">
-    <rect x="214" y="300" width="596" height="520" rx="64" fill="url(#glass)"/>
+  <!-- the tile, on the macOS icon grid -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" filter="url(#shadow)"/>
+  <!-- lines of script, brightest at the reading line -->
+  <g fill="#FFFFFF">
+    <rect x="260" y="300" width="420" height="44" rx="22" opacity="0.45"/>
+    <rect x="260" y="390" width="520" height="44" rx="22" opacity="0.65"/>
+    <rect x="230" y="478" width="580" height="72" rx="36"/>
+    <rect x="260" y="596" width="480" height="44" rx="22" opacity="0.65"/>
+    <rect x="260" y="686" width="360" height="44" rx="22" opacity="0.45"/>
   </g>
-  <g clip-path="url(#panel)">
-    <g fill="url(#lines)">
-      <rect x="290" y="352" width="370" height="34" rx="17"/>
-      <rect x="290" y="424" width="444" height="34" rx="17"/>
-      <rect x="290" y="664" width="420" height="34" rx="17"/>
-      <rect x="290" y="736" width="300" height="34" rx="17"/>
-    </g>
-    <!-- the reading line -->
-    <rect x="214" y="508" width="596" height="110" fill="#FF8A1F" opacity="0.26"/>
-    <rect x="214" y="508" width="596" height="2" fill="#FFB15C" opacity="0.6"/>
-    <rect x="214" y="616" width="596" height="2" fill="#FFB15C" opacity="0.6"/>
-    <rect x="290" y="544" width="460" height="38" rx="19" fill="#FFFFFF"/>
-  </g>
-  <path d="M240 535 L276 563 L240 591 Z" fill="#FFB15C"/>
-  <rect x="215" y="301" width="594" height="518" rx="63" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2"/>
+  <!-- play marker on the reading line -->
+  <path d="M262 488 L262 540 L304 514 Z" fill="#F06A00"/>
 </svg>
