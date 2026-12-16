@@ -47,6 +47,7 @@ pub struct PlayerView<'a, Next> {
     pub clicker: &'a crate::settings::clicker::Clicker,
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
+    pub target_seconds: Option<u32>,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
@@ -444,6 +445,7 @@ impl Player {
                 reading: view.reading,
                 pause_on_blur: view.pause_on_blur,
                 resume_on_focus: view.resume_on_focus,
+                target_seconds: view.target_seconds,
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,
@@ -879,14 +881,40 @@ fn control_bar<Next>(
         egui::vec2(ui.available_width(), 20.0),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            let remaining = format_duration(reading.remaining_seconds(view.end_offset, font));
-            let percent = (reading.progress(view.end_offset) * 100.0).round();
-            ui.label(
-                egui::RichText::new(format!("{percent:>3.0}%  −{remaining}"))
+            if let Some(target) = view.target_seconds {
+                use crate::reading::pace::{minutes_seconds, pace};
+                let pace = pace(
+                    reading.elapsed(),
+                    reading.progress(view.end_offset),
+                    target as f32,
+                );
+                let color = if pace.is_behind() {
+                    theme::ACCENT
+                } else {
+                    egui::Color32::from_gray(150)
+                };
+                ui.label(egui::RichText::new(pace.label()).monospace().color(color))
+                    .on_hover_text("Against the target length, for how far through you are");
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} / {}",
+                        minutes_seconds(pace.elapsed),
+                        minutes_seconds(pace.target)
+                    ))
                     .monospace()
                     .color(egui::Color32::from_gray(200)),
-            )
-            .on_hover_text("How far through, and time left at this speed");
+                )
+                .on_hover_text("Time spent reading, and the target length");
+            } else {
+                let remaining = format_duration(reading.remaining_seconds(view.end_offset, font));
+                let percent = (reading.progress(view.end_offset) * 100.0).round();
+                ui.label(
+                    egui::RichText::new(format!("{percent:>3.0}%  −{remaining}"))
+                        .monospace()
+                        .color(egui::Color32::from_gray(200)),
+                )
+                .on_hover_text("How far through, and time left at this speed");
+            }
             ui.add_space(6.0);
             let scrub_width = ui.available_width().max(80.0);
             if let Some(fraction) = scrub_bar(ui, scrub_width, view) {

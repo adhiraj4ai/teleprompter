@@ -253,6 +253,8 @@ pub struct TeleprompterApp {
     pause_on_blur: bool,
     /// Carry on when the presenter comes back after an outside-click pause.
     resume_on_focus: bool,
+    /// The talk's target length in seconds, if any.
+    target_seconds: Option<u32>,
     /// Whether, and since when, none of the app's windows has had focus.
     blur: BlurWatch,
     /// Where the Prompter was before it was docked under the camera.
@@ -284,6 +286,7 @@ impl TeleprompterApp {
             reading: Reading::new(launch.speed, launch.countdown),
             pause_on_blur: launch.pause_on_blur,
             resume_on_focus: launch.resume_on_focus,
+            target_seconds: launch.target_seconds,
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
@@ -327,6 +330,7 @@ impl TeleprompterApp {
             countdown: self.reading.countdown_enabled(),
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
+            target_seconds: self.target_seconds,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
             clicker: self.clicker.clone(),
@@ -619,6 +623,8 @@ impl TeleprompterApp {
                 self.appearance = appearance;
             }
             EditorAction::ToggleUnderCamera => self.toggle_under_camera(),
+            EditorAction::SetTarget(target) => self.target_seconds = target,
+            EditorAction::FitSpeedToTarget => self.fit_speed_to_target(),
             EditorAction::Clicker(action) => self.clicker_action(action),
             EditorAction::SetClicker(clicker) => self.clicker = clicker,
             EditorAction::SetClickerKey(action, key) => {
@@ -756,6 +762,7 @@ impl TeleprompterApp {
     }
 
     fn replace_document(&mut self, document: ScriptDocument) {
+        self.reading.reset_elapsed();
         self.blur.paused = false;
         self.edit_buffer = document.text().to_owned();
         self.document = document;
@@ -830,6 +837,32 @@ impl TeleprompterApp {
         self.handle(action);
     }
 
+    /// Sets the speed that scrolls the rest of the Script in the time left before the
+    /// target length.
+    fn fit_speed_to_target(&mut self) {
+        use crate::reading::pace::{fit_speed, minutes_seconds};
+        let Some(target) = self.target_seconds else {
+            return;
+        };
+        let left = target as f32 - self.reading.elapsed();
+        let remaining_px = self.end_offset - self.reading.offset();
+        let font = self.appearance.font_size.points();
+        match fit_speed(remaining_px, left, font) {
+            Some(level) => {
+                self.reading.set_speed(level);
+                self.notices.info(format!(
+                    "Speed set to {} to finish in {}.",
+                    level.get(),
+                    minutes_seconds(left)
+                ));
+            }
+            None if left <= 0.0 => self.notices.info("You're already past the target length."),
+            None => self
+                .notices
+                .info("Open a Script first, then fit the speed."),
+        }
+    }
+
     /// What a clicker button does.
     fn clicker_action(&mut self, action: crate::settings::clicker::ClickerAction) {
         use crate::settings::clicker::ClickerAction as A;
@@ -841,6 +874,7 @@ impl TeleprompterApp {
             A::Resume => self.reading.play(),
             A::PlayFromTop => {
                 self.reading.jump(Jump::Top, &self.anchors, self.end_offset);
+                self.reading.reset_elapsed();
                 self.reading.play();
             }
         }
@@ -990,6 +1024,7 @@ impl eframe::App for TeleprompterApp {
             clicker: &self.clicker,
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
+            target_seconds: self.target_seconds,
             visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,

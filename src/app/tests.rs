@@ -1372,3 +1372,29 @@ fn a_clicker_key_the_app_already_uses_is_refused_with_a_notice() {
     assert!(app.settings().clicker.custom.is_empty());
     assert!(notice_texts(&app).iter().any(|t| t.contains("Space")));
 }
+
+#[test]
+fn fitting_the_speed_to_the_target_picks_a_level_that_ends_on_time() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::TogglePlay);
+    app.handle(EditorAction::SetTarget(Some(1)));
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed().get(), crate::reading::SpeedLevel::MAX);
+    app.handle(EditorAction::SetTarget(Some(100_000)));
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed().get(), crate::reading::SpeedLevel::MIN);
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.starts_with("Speed set to"))
+    );
+    assert_eq!(app.settings().target_seconds, Some(100_000));
+}
+
+#[test]
+fn fitting_without_a_target_does_nothing() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    let before = app.reading().speed();
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed(), before);
+}

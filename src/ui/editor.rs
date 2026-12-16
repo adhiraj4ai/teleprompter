@@ -39,6 +39,10 @@ pub enum EditorAction {
     SetPauseOnBlur(bool),
     /// Dock the Prompter under the camera, or put it back where it was.
     ToggleUnderCamera,
+    /// A target length for the talk, in seconds, or none.
+    SetTarget(Option<u32>),
+    /// Pick the speed that finishes the Script at the target length.
+    FitSpeedToTarget,
     /// A presentation clicker button was pressed.
     Clicker(crate::settings::clicker::ClickerAction),
     /// New clicker settings: the preset, or a custom key cleared.

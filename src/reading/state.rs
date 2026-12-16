@@ -25,6 +25,8 @@ pub struct Reading {
     speed: SpeedLevel,
     speed_px: Eased,
     countdown_enabled: bool,
+    /// Seconds spent scrolling since this Reading started, for the talk timer.
+    elapsed: f32,
 }
 
 impl Default for Reading {
@@ -41,7 +43,19 @@ impl Reading {
             speed,
             speed_px: Eased::new(0.0, SPEED_EASE_SECONDS),
             countdown_enabled,
+            elapsed: 0.0,
         }
+    }
+
+    /// Seconds spent scrolling since the Reading started. Pauses and the Countdown
+    /// don't count.
+    pub fn elapsed(&self) -> f32 {
+        self.elapsed
+    }
+
+    /// Starts the talk timer again from zero.
+    pub fn reset_elapsed(&mut self) {
+        self.elapsed = 0.0;
     }
 
     pub fn phase(&self) -> Phase {
@@ -80,9 +94,13 @@ impl Reading {
     /// Starts or resumes. Resuming from a pause never re-runs the Countdown.
     pub fn play(&mut self) {
         self.phase = match self.phase {
-            Phase::Idle => self.start_phase(),
+            Phase::Idle => {
+                self.elapsed = 0.0;
+                self.start_phase()
+            }
             Phase::Finished => {
                 self.offset = 0.0;
+                self.elapsed = 0.0;
                 self.start_phase()
             }
             Phase::Paused => Phase::Playing,
@@ -208,6 +226,7 @@ impl Reading {
     }
 
     fn scroll(&mut self, dt: f32, end_offset: f32) {
+        self.elapsed += dt;
         self.offset += self.speed_px.value() * dt;
         if self.offset >= end_offset {
             self.offset = end_offset;
@@ -471,5 +490,31 @@ mod tests {
         assert_eq!(reading.remaining_seconds(1_600.0, FONT), 50.0);
         reading.set_speed(SpeedLevel::new(10));
         assert_eq!(reading.remaining_seconds(1_600.0, FONT), 25.0);
+    }
+
+    #[test]
+    fn the_talk_timer_counts_only_while_scrolling() {
+        let mut reading = Reading::new(SpeedLevel::default(), true);
+        reading.play();
+        reading.tick(2.0, 40.0, 10_000.0);
+        assert_eq!(reading.elapsed(), 0.0, "not during the Countdown");
+        reading.tick(1.5, 40.0, 10_000.0);
+        assert!((reading.elapsed() - 0.5).abs() < 1e-4);
+        reading.pause();
+        reading.tick(5.0, 40.0, 10_000.0);
+        assert!((reading.elapsed() - 0.5).abs() < 1e-4, "not while paused");
+        reading.play();
+        reading.tick(1.0, 40.0, 10_000.0);
+        assert!((reading.elapsed() - 1.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn starting_again_from_the_end_resets_the_timer() {
+        let mut reading = Reading::new(SpeedLevel::default(), false);
+        reading.play();
+        reading.tick(100.0, 40.0, 50.0);
+        assert_eq!(reading.phase(), Phase::Finished);
+        reading.play();
+        assert_eq!(reading.elapsed(), 0.0);
     }
 }

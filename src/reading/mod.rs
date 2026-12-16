@@ -6,6 +6,7 @@
 mod command;
 mod easing;
 mod jump;
+pub mod pace;
 mod speed;
 mod state;
 

@@ -31,6 +31,8 @@ pub struct Settings {
     pub pause_on_blur: bool,
     /// Carry on when the presenter comes back, after a pause from clicking outside.
     pub resume_on_focus: bool,
+    /// How long the talk should take, in seconds. `None`: no target.
+    pub target_seconds: Option<u32>,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -46,6 +48,7 @@ impl Default for Settings {
             countdown: true,
             pause_on_blur: true,
             resume_on_focus: true,
+            target_seconds: None,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
             clicker: clicker::Clicker::default(),
