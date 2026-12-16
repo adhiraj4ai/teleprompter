@@ -32,9 +32,10 @@ Delete them to reset. A file that can't be read is renamed to `*.bad` and defaul
 
 ## Share a build
 
-Push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The Release workflow
-builds a universal, ad-hoc signed macOS `.app` and a Windows `.exe`, zips them, and
-attaches both to a GitHub release. Send recipients [docs/INSTALL.md](docs/INSTALL.md), and
+Versions are by month: `2026.12.0` is the December 2026 release. Push a version tag
+(`git tag v2026.12.0 && git push origin v2026.12.0`). The Release workflow builds a
+universal, ad-hoc signed macOS `.app` (as a DMG and a zip) and a Windows `.exe` (zipped),
+and attaches them to a GitHub release. `scripts/package-macos.sh` builds the DMG locally. Send recipients [docs/INSTALL.md](docs/INSTALL.md), and
 run through [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) before sharing.
 
 ## Develop

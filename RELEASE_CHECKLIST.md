@@ -6,9 +6,10 @@ screen share, judge smoothness, or open a downloaded app the way a recipient doe
 ## 1. Cut the release
 
 - [ ] `Cargo.toml` version bumped and `cargo test` green on `main`.
-- [ ] Tag pushed: `git tag v0.X.Y && git push origin v0.X.Y`.
-- [ ] The **Release** workflow finished, and the GitHub release has both zips:
-      `Teleprompter-v0.X.Y-macos-universal.zip` and `Teleprompter-v0.X.Y-windows-x64.zip`.
+- [ ] Tag pushed: `git tag vYYYY.MM.N && git push origin vYYYY.MM.N`.
+- [ ] The **Release** workflow finished, and the GitHub release has the DMG and both zips:
+      `Teleprompter-vYYYY.MM.N-macos-universal.dmg`, `…-macos-universal.zip` and
+      `…-windows-x64.zip`.
 
 ## 2. First launch from the downloaded zip
 
