@@ -17,6 +17,7 @@ use crate::hotkeys::{
 use crate::persist::{FileStore, Loaded, NullStore, Store};
 use crate::platform::{Os, ShareSafety, ShareTestResult, ShareTester};
 use crate::reading::{Anchors, Command, Jump, Phase, Reading, SpeedLevel};
+use crate::script::autosave::Debounce;
 use crate::script::watch::{FileWatch, Stamp, remap_section};
 use crate::script::{
     ScriptDocument, ScriptError, SectionTopic, section_starts, section_title, section_topics,
@@ -266,6 +267,9 @@ pub struct TeleprompterApp {
     file_checked_at: f64,
     /// After a reload: the place to go back to once the new layout is known.
     restore_place: Option<Place>,
+    /// Save the Script by itself a moment after typing stops.
+    autosave: bool,
+    autosave_timer: Debounce,
 }
 
 /// Where the presenter was in a Script, found again after it's reloaded.
@@ -295,8 +299,13 @@ impl TeleprompterApp {
             notices.error(format!("Global hotkeys: {problem}"));
         }
         let launch = settings.clone().for_launch();
-        let pending =
-            (share_safety.needs_tip() && !state.share_tip_seen).then_some(PendingChoice::ShareTip);
+        let pending = (share_safety.needs_tip() && !state.share_tip_seen)
+            .then_some(PendingChoice::ShareTip)
+            .or_else(|| {
+                store
+                    .load_recovery()
+                    .map(|text| PendingChoice::RecoverUntitled { text })
+            });
         Self {
             document: ScriptDocument::new_untitled(),
             edit_buffer: String::new(),
@@ -335,6 +344,8 @@ impl TeleprompterApp {
             file_watch: FileWatch::default(),
             file_checked_at: f64::NEG_INFINITY,
             restore_place: None,
+            autosave: launch.autosave,
+            autosave_timer: Debounce::default(),
         }
     }
 
@@ -351,6 +362,7 @@ impl TeleprompterApp {
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
             target_seconds: self.target_seconds,
+            autosave: self.autosave,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
             clicker: self.clicker.clone(),
@@ -621,7 +633,24 @@ impl TeleprompterApp {
             EditorAction::SaveAs => {
                 self.save_as();
             }
-            EditorAction::TextChanged => self.document.set_text(self.edit_buffer.clone()),
+            EditorAction::TextChanged => {
+                self.document.set_text(self.edit_buffer.clone());
+                self.autosave_timer.note_edit();
+            }
+            EditorAction::SetAutosave(enabled) => self.autosave = enabled,
+            EditorAction::RestoreRecovery => {
+                if let Some(PendingChoice::RecoverUntitled { text }) = self.pending.take() {
+                    self.replace_document(ScriptDocument::new_untitled());
+                    self.edit_buffer = text.clone();
+                    self.document.set_text(text);
+                }
+            }
+            EditorAction::DiscardRecovery => {
+                if matches!(self.pending, Some(PendingChoice::RecoverUntitled { .. })) {
+                    self.pending = None;
+                }
+                self.store.clear_recovery();
+            }
             EditorAction::TogglePlay => self.reading.toggle_play(),
             EditorAction::Faster => self.reading.faster(),
             EditorAction::Slower => self.reading.slower(),
@@ -705,6 +734,12 @@ impl TeleprompterApp {
 
     /// Runs `next` now, or first asks about unsaved changes.
     fn request(&mut self, next: Next) {
+        if self.autosave && self.document.is_dirty() && self.document.path().is_some() {
+            // Auto-save covers it: save now rather than ask.
+            if !self.save() {
+                return;
+            }
+        }
         if self.document.is_dirty() {
             self.pending = Some(PendingChoice::UnsavedChanges {
                 name: self.document.display_name(),
@@ -732,7 +767,13 @@ impl TeleprompterApp {
         let Some(PendingChoice::UnsavedChanges { then, .. }) = self.pending.take() else {
             return;
         };
-        if !save_first || self.save() {
+        if !save_first {
+            if self.document.path().is_none() {
+                // "Don't save" on an untitled Script: nothing to keep for next time.
+                self.store.clear_recovery();
+            }
+            self.perform(then);
+        } else if self.save() {
             self.perform(then);
         }
     }
@@ -818,6 +859,33 @@ impl TeleprompterApp {
         self.report_save(result)
     }
 
+    /// Saves a moment after typing stops: to the Script's file, or for an untitled
+    /// Script to a recovery copy that's offered back at the next launch.
+    fn run_autosave(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.autosave_tick(now);
+        if let Some(due) = self.autosave_timer.due_in(now)
+            && self.autosave
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64(due + 0.05));
+        }
+    }
+
+    /// One look at the auto-save timer at `now` (seconds).
+    pub fn autosave_tick(&mut self, now: f64) {
+        let due = self.autosave_timer.tick(now, self.document.is_dirty());
+        if !(due && self.autosave) {
+            return;
+        }
+        if self.document.path().is_some() {
+            let result = self.document.save();
+            self.note_own_write();
+            self.report_save(result);
+        } else if let Err(err) = self.store.save_recovery(self.document.text()) {
+            self.notices.error(err.to_string());
+        }
+    }
+
     /// The app just wrote the Script's file: that isn't a change to reload.
     fn note_own_write(&mut self) {
         self.file_watch
@@ -899,6 +967,8 @@ impl TeleprompterApp {
         let saved = self.report_save(result);
         if saved && let Some(path) = self.document.path().map(Path::to_owned) {
             self.state.opened(&path);
+            // The untitled Script has a home now.
+            self.store.clear_recovery();
         }
         saved
     }
@@ -1130,6 +1200,7 @@ impl eframe::App for TeleprompterApp {
             pause_on_blur: self.pause_on_blur,
             resume_on_focus: self.resume_on_focus,
             target_seconds: self.target_seconds,
+            autosave: self.autosave,
             visible: self.prompter_visible,
             share: editor::ShareView {
                 safety: self.share_safety,
@@ -1170,6 +1241,7 @@ impl eframe::App for TeleprompterApp {
         }
         self.watch_focus(&ctx);
         self.watch_file(&ctx);
+        self.run_autosave(&ctx);
         self.run_hotkeys();
         self.bring_forward(&ctx);
         self.poll_share_test();

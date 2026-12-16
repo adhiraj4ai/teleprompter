@@ -47,6 +47,7 @@ struct Saved {
     load_notice: Option<String>,
     fail_saves: bool,
     saves: usize,
+    recovery: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -81,6 +82,19 @@ impl Store for MemoryStore {
     fn save_state(&self, state: &AppState) -> Result<(), StoreError> {
         self.0.borrow_mut().state = Some(state.clone());
         Ok(())
+    }
+
+    fn load_recovery(&self) -> Option<String> {
+        self.0.borrow().recovery.clone()
+    }
+
+    fn save_recovery(&self, text: &str) -> Result<(), StoreError> {
+        self.0.borrow_mut().recovery = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn clear_recovery(&self) {
+        self.0.borrow_mut().recovery = None;
     }
 }
 
@@ -1471,4 +1485,82 @@ fn the_apps_own_save_does_not_trigger_a_reload() {
     app.check_file(11.0);
     assert!(!notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
     assert!(app.pending.is_none());
+}
+
+#[test]
+fn the_script_saves_itself_a_moment_after_typing_stops() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nAdded.\n");
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(1.0);
+    assert!(app.document().is_dirty(), "not while typing");
+    app.autosave_tick(1.6);
+    assert!(!app.document().is_dirty());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("Added.\n")
+    );
+    // Its own save is not reported as a change from another app.
+    app.check_file(5.0);
+    app.check_file(6.0);
+    assert!(!notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+}
+
+#[test]
+fn with_autosave_off_edits_wait_for_a_save() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.handle(EditorAction::SetAutosave(false));
+    app.edit_buffer.push_str("\nAdded.\n");
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(5.0);
+    assert!(app.document().is_dirty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), SECTIONED);
+    assert!(!app.settings().autosave);
+}
+
+#[test]
+fn quitting_with_autosave_saves_instead_of_asking() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nLast words.\n");
+    app.handle(EditorAction::TextChanged);
+    app.handle(EditorAction::Quit);
+    assert!(app.pending.is_none());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("Last words.\n")
+    );
+}
+
+#[test]
+fn an_untitled_script_is_kept_and_offered_back_next_time() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.edit_buffer = "A draft.".to_owned();
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(2.0);
+    assert_eq!(store.0.borrow().recovery.as_deref(), Some("A draft."));
+
+    let mut next = app_with(FakeDialogs::default(), store.clone());
+    assert!(matches!(
+        next.pending,
+        Some(PendingChoice::RecoverUntitled { .. })
+    ));
+    next.handle(EditorAction::RestoreRecovery);
+    assert_eq!(next.document().text(), "A draft.");
+    assert!(next.document().is_dirty());
+}
+
+#[test]
+fn discarding_the_kept_script_forgets_it() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().recovery = Some("Old draft.".to_owned());
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.handle(EditorAction::DiscardRecovery);
+    assert!(app.pending.is_none());
+    assert_eq!(store.0.borrow().recovery, None);
 }

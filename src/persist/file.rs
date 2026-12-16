@@ -12,6 +12,8 @@ use super::{Loaded, Store, StoreError};
 use crate::settings::{AppState, Settings};
 
 const SETTINGS_FILE: &str = "settings.toml";
+/// An untitled Script kept safe between launches.
+const RECOVERY_FILE: &str = "untitled-recovery.md";
 const STATE_FILE: &str = "state.json";
 
 /// Keeps `settings.toml` and `state.json` in one folder.
@@ -115,6 +117,21 @@ impl Store for FileStore {
 
     fn save_state(&self, state: &AppState) -> Result<(), StoreError> {
         self.save(STATE_FILE, &STATE_CODEC, &StateFile::from(state))
+    }
+
+    fn load_recovery(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join(RECOVERY_FILE))
+            .ok()
+            .filter(|text| !text.trim().is_empty())
+    }
+
+    fn save_recovery(&self, text: &str) -> Result<(), StoreError> {
+        let path = self.dir.join(RECOVERY_FILE);
+        write_atomically(&path, text).map_err(|source| StoreError::Write { path, source })
+    }
+
+    fn clear_recovery(&self) {
+        let _ = std::fs::remove_file(self.dir.join(RECOVERY_FILE));
     }
 }
 
@@ -297,5 +314,15 @@ mod tests {
 
         assert!(matches!(err, StoreError::Write { .. }));
         assert!(err.to_string().contains("settings.toml"), "{err}");
+    }
+
+    #[test]
+    fn an_untitled_script_is_kept_and_forgotten() {
+        let (_dir, store) = store();
+        assert_eq!(store.load_recovery(), None);
+        store.save_recovery("Draft talk.").unwrap();
+        assert_eq!(store.load_recovery().as_deref(), Some("Draft talk."));
+        store.clear_recovery();
+        assert_eq!(store.load_recovery(), None);
     }
 }

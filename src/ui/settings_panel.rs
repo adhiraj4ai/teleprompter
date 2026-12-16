@@ -50,6 +50,7 @@ pub struct SettingsView<'a> {
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
     pub target_seconds: Option<u32>,
+    pub autosave: bool,
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
@@ -245,6 +246,16 @@ fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorA
             ui.end_row();
         });
     target_length(ui, view.target_seconds, actions);
+    let mut autosave = view.autosave;
+    let switch = ui
+        .add(Switch::new(&mut autosave, "Save the Script automatically"))
+        .on_hover_text(
+            "Saves a moment after you stop typing. An untitled Script is kept safe until \
+             you save it.",
+        );
+    if switch.changed() {
+        actions.push(EditorAction::SetAutosave(autosave));
+    }
     let mut countdown = reading.countdown_enabled();
     if ui
         .add(Switch::new(

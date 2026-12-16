@@ -49,6 +49,19 @@ pub trait Store {
     fn save_settings(&self, settings: &Settings) -> Result<(), StoreError>;
     fn load_state(&self) -> Loaded<AppState>;
     fn save_state(&self, state: &AppState) -> Result<(), StoreError>;
+
+    /// An untitled Script kept safe between launches, if there is one.
+    fn load_recovery(&self) -> Option<String> {
+        None
+    }
+
+    /// Keeps an untitled Script's text safe until it's saved somewhere.
+    fn save_recovery(&self, _text: &str) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// Forgets the kept untitled Script.
+    fn clear_recovery(&self) {}
 }
 
 /// Used when the OS has no config folder: defaults every launch, nothing written.

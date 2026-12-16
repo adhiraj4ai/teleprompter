@@ -33,6 +33,8 @@ pub struct Settings {
     pub resume_on_focus: bool,
     /// How long the talk should take, in seconds. `None`: no target.
     pub target_seconds: Option<u32>,
+    /// Save the Script by itself a moment after typing stops.
+    pub autosave: bool,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -49,6 +51,7 @@ impl Default for Settings {
             pause_on_blur: true,
             resume_on_focus: true,
             target_seconds: None,
+            autosave: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
             clicker: clicker::Clicker::default(),

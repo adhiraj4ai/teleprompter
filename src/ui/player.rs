@@ -48,6 +48,7 @@ pub struct PlayerView<'a, Next> {
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
     pub target_seconds: Option<u32>,
+    pub autosave: bool,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
@@ -423,6 +424,7 @@ impl Player {
                         ui,
                         view.document,
                         view.reading.speed(),
+                        view.autosave,
                         buffer,
                         view.recent,
                         actions,
@@ -450,6 +452,7 @@ impl Player {
                 pause_on_blur: view.pause_on_blur,
                 resume_on_focus: view.resume_on_focus,
                 target_seconds: view.target_seconds,
+                autosave: view.autosave,
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,

@@ -1,5 +1,6 @@
 //! The Script: the text the presenter reads, loaded from a `.txt` or `.md` file.
 
+pub mod autosave;
 mod cue;
 mod document;
 mod encoding;
