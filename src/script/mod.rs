@@ -8,6 +8,7 @@ mod format;
 mod markdown;
 mod model;
 mod parse;
+mod stats;
 
 pub use document::ScriptDocument;
 pub use encoding::TextEncoding;
@@ -18,3 +19,4 @@ pub use model::{
     section_title, section_topics,
 };
 pub use parse::parse;
+pub use stats::{ScriptStats, stats};

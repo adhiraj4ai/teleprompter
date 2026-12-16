@@ -360,7 +360,14 @@ impl Player {
                     .fill(POPUP_FILL)
                     .inner_margin(egui::Margin::same(14));
                 egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-                    editor::script_popup(ui, view.document, buffer, view.recent, actions);
+                    editor::script_popup(
+                        ui,
+                        view.document,
+                        view.reading.speed(),
+                        buffer,
+                        view.recent,
+                        actions,
+                    );
                 });
                 if choice_in_script && let Some(choice) = view.pending {
                     editor::choice_dialog(&popup_ctx, choice, actions);

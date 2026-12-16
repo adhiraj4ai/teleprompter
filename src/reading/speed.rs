@@ -37,6 +37,22 @@ impl SpeedLevel {
     }
 }
 
+impl SpeedLevel {
+    /// Roughly how many words a minute this level scrolls past: about 30 per level, so the
+    /// default is about 150. Font size doesn't change it, as speed scales with the text.
+    pub fn words_per_minute(self) -> f32 {
+        f32::from(self.0) * WORDS_PER_MINUTE_PER_LEVEL
+    }
+
+    /// About how long `words` take to read at this level, in seconds.
+    pub fn reading_seconds(self, words: usize) -> f32 {
+        words as f32 / self.words_per_minute() * 60.0
+    }
+}
+
+/// See [`PX_PER_SEC_PER_LEVEL_PER_PT`]: level 5 is about 150 words a minute.
+const WORDS_PER_MINUTE_PER_LEVEL: f32 = 30.0;
+
 impl Default for SpeedLevel {
     fn default() -> Self {
         Self::DEFAULT
@@ -78,5 +94,13 @@ mod tests {
         let slow = SpeedLevel::new(2).px_per_sec(40.0);
         let fast = SpeedLevel::new(4).px_per_sec(40.0);
         assert!((fast - 2.0 * slow).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reading_time_follows_the_level() {
+        assert_eq!(SpeedLevel::DEFAULT.words_per_minute(), 150.0);
+        assert_eq!(SpeedLevel::DEFAULT.reading_seconds(300), 120.0);
+        assert_eq!(SpeedLevel::new(10).reading_seconds(300), 60.0);
+        assert_eq!(SpeedLevel::new(10).reading_seconds(0), 0.0);
     }
 }

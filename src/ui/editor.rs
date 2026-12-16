@@ -6,8 +6,8 @@ use eframe::egui;
 
 use crate::hotkeys::{Binding, HotkeyAction};
 use crate::platform::{SHARE_TIP, ShareSafety};
-use crate::reading::Jump;
-use crate::script::ScriptDocument;
+use crate::reading::{Jump, SpeedLevel};
+use crate::script::{ScriptDocument, ScriptStats, stats};
 use crate::settings::{Appearance, MouseActions};
 
 /// What the presenter asked for this frame.
@@ -92,6 +92,7 @@ pub struct ShareView {
 pub fn script_popup(
     ui: &mut egui::Ui,
     document: &ScriptDocument,
+    speed: SpeedLevel,
     buffer: &mut String,
     recent: &[PathBuf],
     actions: &mut Vec<EditorAction>,
@@ -113,6 +114,20 @@ pub fn script_popup(
     ui.add_space(2.0);
     file_buttons(ui, recent, actions);
     ui.add_space(4.0);
+    egui::Panel::bottom("script-stats")
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(stats_line(stats(document.blocks()), speed))
+                    .small()
+                    .weak(),
+            )
+            .on_hover_text(
+                "Spoken words only: headings, code and Cues aren't counted. \
+                 The time is at the current Scroll speed.",
+            );
+        });
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -127,6 +142,21 @@ pub fn script_popup(
                 actions.push(EditorAction::TextChanged);
             }
         });
+}
+
+/// "412 words · 3 Cues · about 2:45 at speed 5".
+pub fn stats_line(stats: ScriptStats, speed: SpeedLevel) -> String {
+    let words = match stats.words {
+        1 => "1 word".to_owned(),
+        n => format!("{n} words"),
+    };
+    let cues = match stats.cues {
+        0 => String::new(),
+        1 => " · 1 Cue".to_owned(),
+        n => format!(" · {n} Cues"),
+    };
+    let time = super::chrome::format_duration(speed.reading_seconds(stats.words));
+    format!("{words}{cues} · about {time} at speed {}", speed.get())
 }
 
 fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
@@ -353,4 +383,36 @@ pub fn choice_dialog<Next>(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stats_line_reads_naturally() {
+        let one = ScriptStats { words: 1, cues: 0 };
+        assert_eq!(
+            stats_line(one, SpeedLevel::DEFAULT),
+            "1 word · about 0:00 at speed 5"
+        );
+        let talk = ScriptStats {
+            words: 450,
+            cues: 3,
+        };
+        assert_eq!(
+            stats_line(talk, SpeedLevel::DEFAULT),
+            "450 words · 3 Cues · about 3:00 at speed 5"
+        );
+        assert_eq!(
+            stats_line(
+                ScriptStats {
+                    words: 450,
+                    cues: 1
+                },
+                SpeedLevel::new(10)
+            ),
+            "450 words · 1 Cue · about 1:30 at speed 10"
+        );
+    }
 }
