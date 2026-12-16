@@ -759,6 +759,22 @@ fn a_refused_registration_is_shown_as_an_error() {
 }
 
 #[test]
+fn many_refused_registrations_show_one_notice() {
+    let hotkeys = FakeHotkeys::default();
+    for key in [Key::Space, Key::Up, Key::Down] {
+        hotkeys.0.borrow_mut().refuse.push(ctrl_alt(key));
+    }
+    let mut app = app_with_hotkeys(FakeDialogs::default(), MemoryStore::default(), hotkeys);
+
+    app.run_hotkeys();
+    app.run_hotkeys();
+
+    let texts = notice_texts(&app);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].starts_with("3 global hotkeys"), "{}", texts[0]);
+}
+
+#[test]
 fn pressed_hotkeys_drive_the_reading() {
     let hotkeys = FakeHotkeys::default();
     let (_dir, mut app) = {

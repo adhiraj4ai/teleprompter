@@ -18,6 +18,8 @@ pub const CUE: Color32 = Color32::from_rgb(236, 84, 214);
 pub const BAR_FILL: Color32 = Color32::from_rgba_premultiplied(16, 17, 21, 232);
 /// Pop-up window backgrounds.
 pub const POPUP_FILL: Color32 = Color32::from_rgb(24, 25, 30);
+/// Title strip of the Script and Settings windows: solid, a shade darker than their body.
+pub const POPUP_TITLE_FILL: Color32 = Color32::from_rgb(18, 19, 23);
 
 /// Sets egui's look for every window from these colours, so stock widgets (buttons,
 /// checkboxes, combo boxes, sliders, text fields, links) match the custom ones.

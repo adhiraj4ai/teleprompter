@@ -260,8 +260,9 @@ impl TeleprompterApp {
     /// Registers the hotkeys with the OS if they changed, then carries out any that fired.
     pub fn run_hotkeys(&mut self) {
         if self.registered_hotkeys.as_ref() != Some(&self.hotkeys) {
-            for err in self.hotkey_service.register(&self.hotkeys) {
-                self.notices.error(err.to_string());
+            let refused = self.hotkey_service.register(&self.hotkeys);
+            if let Some(text) = crate::hotkeys::refused_notice(&refused) {
+                self.notices.error(text);
             }
             self.registered_hotkeys = Some(self.hotkeys.clone());
         }

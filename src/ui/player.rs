@@ -344,11 +344,7 @@ impl Player {
 
         if self.popups.script {
             let builder = self.script_place.builder(
-                egui::ViewportBuilder::default()
-                    .with_title("Script — Teleprompter")
-                    .with_inner_size([560.0, 480.0])
-                    .with_min_inner_size([380.0, 280.0])
-                    .with_resizable(true)
+                popup_viewport("Script — Teleprompter", [560.0, 480.0], [380.0, 280.0])
                     .with_drag_and_drop(true)
                     .with_window_level(level),
             );
@@ -366,6 +362,7 @@ impl Player {
                 editor::shortcuts(&popup_ctx, actions);
                 editor::dropped_files(&popup_ctx, actions);
                 self.popup_shortcuts(&popup_ctx);
+                popup_title_bar(ui, "Script");
                 let frame = egui::Frame::new()
                     .fill(theme::POPUP_FILL)
                     .inner_margin(egui::Margin::same(14));
@@ -393,11 +390,7 @@ impl Player {
 
         if self.popups.settings {
             let builder = self.settings_place.builder(
-                egui::ViewportBuilder::default()
-                    .with_title("Settings — Teleprompter")
-                    .with_inner_size([480.0, 460.0])
-                    .with_min_inner_size([380.0, 320.0])
-                    .with_resizable(true)
+                popup_viewport("Settings — Teleprompter", [480.0, 460.0], [380.0, 320.0])
                     .with_window_level(level),
             );
             let settings = SettingsView {
@@ -419,6 +412,7 @@ impl Player {
                     self.settings_always_on_top = Some(view.appearance.always_on_top);
                 }
                 self.popup_shortcuts(&popup_ctx);
+                popup_title_bar(ui, "Settings");
                 let frame = egui::Frame::new()
                     .fill(theme::POPUP_FILL)
                     .inner_margin(egui::Margin::same(14));
@@ -1170,6 +1164,56 @@ fn playback_keys(ctx: &egui::Context, actions: &mut Vec<EditorAction>) {
     });
 }
 
+/// Height of the title strip the Script and Settings windows draw themselves.
+const POPUP_TITLE_HEIGHT: f32 = 32.0;
+/// Room left at the start of that strip for the macOS close/minimise/zoom buttons.
+const TRAFFIC_LIGHTS: f32 = 78.0;
+
+/// A Script or Settings window: always opaque, whatever the Prompter's transparency,
+/// with the system title bar's background hidden so the app draws a solid, themed
+/// title strip under the window buttons instead of a see-through one.
+fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_min_inner_size(min_size)
+        .with_resizable(true)
+        .with_transparent(false)
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false)
+}
+
+/// The solid title strip of a pop-up window; dragging it moves the window.
+fn popup_title_bar(ui: &mut egui::Ui, title: &str) {
+    let frame = egui::Frame::new()
+        .fill(theme::POPUP_TITLE_FILL)
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(14)));
+    egui::Panel::top(ui.scope_id().with("popup-title"))
+        .exact_size(POPUP_TITLE_HEIGHT)
+        .resizable(false)
+        .frame(frame)
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            let drag = ui.interact(
+                rect,
+                ui.scope_id().with("drag"),
+                egui::Sense::click_and_drag(),
+            );
+            if drag.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let label_at = egui::pos2(rect.left() + TRAFFIC_LIGHTS, rect.center().y);
+            ui.painter().text(
+                label_at,
+                egui::Align2::LEFT_CENTER,
+                title,
+                egui::FontId::proportional(13.5),
+                egui::Color32::from_gray(225),
+            );
+        });
+}
+
 fn minimise(ctx: &egui::Context) {
     ctx.send_viewport_cmd_to(
         egui::ViewportId::ROOT,
@@ -1357,6 +1401,17 @@ mod tests {
         );
         assert_eq!(playback_action(false, Key::A), None);
         assert_eq!(playback_action(false, Key::Enter), None);
+    }
+
+    #[test]
+    fn pop_up_windows_are_opaque_with_a_drawn_title_strip() {
+        let builder = popup_viewport("Script", [560.0, 480.0], [380.0, 280.0]);
+        assert_eq!(builder.transparent, Some(false));
+        assert_eq!(builder.fullsize_content_view, Some(true));
+        assert_eq!(builder.titlebar_shown, Some(false));
+        assert_eq!(builder.title_shown, Some(false));
+        assert_eq!(theme::POPUP_TITLE_FILL.a(), 255);
+        assert_eq!(theme::POPUP_FILL.a(), 255);
     }
 
     #[test]
