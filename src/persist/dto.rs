@@ -23,6 +23,20 @@ pub struct SettingsFile {
     mouse: MouseSection,
     hotkeys: HotkeysSection,
     clicker: ClickerSection,
+    editor: EditorSection,
+}
+
+/// `[editor]`: the Script editor.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct EditorSection {
+    autosave: bool,
+}
+
+impl Default for EditorSection {
+    fn default() -> Self {
+        Self { autosave: true }
+    }
 }
 
 /// `[clicker]`: the preset, and for Custom one key per action, such as
@@ -91,6 +105,8 @@ struct ReadingSection {
     countdown: bool,
     pause_on_blur: bool,
     resume_on_focus: bool,
+    /// The talk's target length in seconds; 0 means none.
+    target_seconds: u32,
 }
 
 /// `action = "Ctrl+Alt+Space"`, with `""` for no hotkey. Actions left out keep their
@@ -301,10 +317,14 @@ impl From<&Settings> for SettingsFile {
                 countdown: settings.countdown,
                 pause_on_blur: settings.pause_on_blur,
                 resume_on_focus: settings.resume_on_focus,
+                target_seconds: settings.target_seconds.unwrap_or(0),
             },
             mouse: settings.mouse.into(),
             hotkeys: HotkeysSection(settings.hotkeys.clone()),
             clicker: (&settings.clicker).into(),
+            editor: EditorSection {
+                autosave: settings.autosave,
+            },
         }
     }
 }
@@ -330,9 +350,12 @@ impl From<SettingsFile> for Settings {
             countdown: file.reading.countdown,
             pause_on_blur: file.reading.pause_on_blur,
             resume_on_focus: file.reading.resume_on_focus,
+            target_seconds: (file.reading.target_seconds > 0)
+                .then_some(file.reading.target_seconds),
             mouse: file.mouse.into(),
             hotkeys: file.hotkeys.0,
             clicker: file.clicker.into(),
+            autosave: file.editor.autosave,
         }
     }
 }
@@ -703,5 +726,31 @@ countdown = false
         let clicker = Settings::from(odd).clicker;
         assert_eq!(clicker.preset, ClickerPreset::Custom);
         assert!(clicker.custom.is_empty());
+    }
+
+    #[test]
+    fn the_target_length_is_remembered_and_off_by_default() {
+        let old: SettingsFile = toml::from_str("[reading]\nspeed = 3\n").expect("parses");
+        assert_eq!(Settings::from(old).target_seconds, None);
+        let settings = Settings {
+            target_seconds: Some(720),
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert_eq!(Settings::from(back).target_seconds, Some(720));
+    }
+
+    #[test]
+    fn autosave_is_on_by_default_and_turning_it_off_is_remembered() {
+        let old: SettingsFile = toml::from_str("[reading]\nspeed = 3\n").expect("parses");
+        assert!(Settings::from(old).autosave);
+        let settings = Settings {
+            autosave: false,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert!(!Settings::from(back).autosave);
     }
 }

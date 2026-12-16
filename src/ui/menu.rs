@@ -117,6 +117,59 @@ pub fn row_width(label_width: f32, shortcut_width: f32) -> f32 {
     ROW_PADDING + CHECK_COLUMN + 6.0 + label_width + gap + shortcut_width + ROW_PADDING
 }
 
+/// The narrowest a menu gets, as in macOS.
+pub const MIN_MENU_WIDTH: f32 = 180.0;
+/// The widest a menu gets; longer labels are cut short.
+pub const MAX_MENU_WIDTH: f32 = 320.0;
+/// Room for a submenu's chevron.
+const CHEVRON_WIDTH: f32 = 10.0;
+
+/// A menu's width from its widest row, kept between [`MIN_MENU_WIDTH`] and
+/// [`MAX_MENU_WIDTH`].
+pub fn menu_width(widest_row: f32) -> f32 {
+    widest_row.clamp(MIN_MENU_WIDTH, MAX_MENU_WIDTH)
+}
+
+/// Widest rows of a menu, measured as its rows are drawn, so the menu can be exactly that
+/// wide. The current frame's widest row is used from the next frame on.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widths {
+    frame: u64,
+    this_frame: f32,
+    last_frame: f32,
+}
+
+/// Sizes the menu holding `ui` to fit its rows, and notes one row of `natural` width.
+fn fit(ui: &mut Ui, natural: f32) {
+    let root = egui::containers::menu::find_menu_root(ui)
+        .unique_id
+        .with("menu-widths");
+    let frame = ui.ctx().cumulative_frame_nr();
+    let width = ui.ctx().data_mut(|d| {
+        let widths = d.get_temp_mut_or_default::<Widths>(root);
+        if widths.frame != frame {
+            widths.last_frame = widths.this_frame;
+            widths.this_frame = 0.0;
+            widths.frame = frame;
+        }
+        widths.this_frame = widths.this_frame.max(natural);
+        widths.last_frame.max(widths.this_frame)
+    });
+    let width = menu_width(width);
+    ui.set_max_width(width);
+    ui.set_min_width(width);
+}
+
+/// How wide `text` is in the menu's font.
+fn text_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
+            .size()
+            .x
+    })
+}
+
 /// The look of a menu's contents: no frames on rows, an accent highlight with white
 /// text on hover, compact spacing.
 pub fn apply_style(style: &mut Style) {
@@ -161,12 +214,18 @@ pub fn popup(button: &egui::Response) -> egui::Popup<'_> {
 
 /// Adds one menu row. Clicking it closes the menu.
 pub fn item(ui: &mut Ui, item: MenuItem<'_>) -> egui::Response {
-    let mut button = egui::Button::new(item.label)
-        .left_text(check_atom(item.checked == Some(true)))
-        .min_size(vec2(0.0, ROW_HEIGHT));
-    if let Some(shortcut) = item.shortcut_text() {
-        button = button.shortcut_text(egui::RichText::new(shortcut).weak());
-    }
+    let shortcut = item.shortcut_text().unwrap_or_default();
+    let natural = row_width(text_width(ui, item.label), text_width(ui, &shortcut));
+    fit(ui, natural);
+    // Checkmark, label, then a stretch that pushes the shortcut to the right edge.
+    let button = egui::Button::new((
+        check_atom(item.checked == Some(true)),
+        item.label,
+        egui::Atom::grow(),
+        egui::RichText::new(shortcut).weak(),
+    ))
+    .truncate()
+    .min_size(vec2(0.0, ROW_HEIGHT));
     ui.add_enabled(item.enabled, button)
 }
 
@@ -177,11 +236,16 @@ pub fn submenu<R>(
     enabled: bool,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> egui::Response {
+    let natural = row_width(text_width(ui, label), CHEVRON_WIDTH);
+    fit(ui, natural);
     ui.add_enabled_ui(enabled, |ui| {
-        let button = egui::Button::new(label)
-            .left_text(check_atom(false))
-            .right_text(egui::RichText::new("›").size(15.0))
-            .min_size(vec2(0.0, ROW_HEIGHT));
+        let button = egui::Button::new((
+            check_atom(false),
+            label,
+            egui::Atom::grow(),
+            egui::RichText::new("›").size(15.0),
+        ))
+        .min_size(vec2(0.0, ROW_HEIGHT));
         egui::containers::menu::SubMenuButton::from_button(button)
             .ui(ui, content)
             .0
@@ -191,6 +255,7 @@ pub fn submenu<R>(
 
 /// A thin line between groups of rows.
 pub fn separator(ui: &mut Ui) {
+    fit(ui, 0.0);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), egui::Sense::hover());
     let y = rect.center().y;
@@ -348,6 +413,73 @@ mod tests {
         assert_eq!(
             style.visuals.menu_corner_radius,
             egui::CornerRadius::same(PANEL_RADIUS)
+        );
+    }
+
+    #[test]
+    fn menus_are_as_wide_as_their_widest_row_within_limits() {
+        assert_eq!(menu_width(120.0), MIN_MENU_WIDTH);
+        assert_eq!(menu_width(240.0), 240.0);
+        assert_eq!(menu_width(900.0), MAX_MENU_WIDTH);
+    }
+
+    /// Draws a small menu for a few frames and returns where "Open…" was drawn, the
+    /// row's rect and the shortcut text's left edge.
+    fn draw_menu() -> (f32, egui::Rect, f32) {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::install(&ctx);
+        let mut row = egui::Rect::NOTHING;
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::Area::new(egui::Id::unique("test-menu")).show(ui.ctx(), |ui| {
+                    apply_style(ui.style_mut());
+                    // Laid out the way egui lays out a menu pop-up.
+                    ui.set_max_width(MAX_MENU_WIDTH * 3.0);
+                    let layout = egui::Layout::top_down_justified(egui::Align::Min);
+                    let mut ui = ui.new_child(egui::UiBuilder::new().layout(layout));
+                    let ui = &mut ui;
+                    item(ui, MenuItem::new("New").shortcut(keys::NEW));
+                    row = item(ui, MenuItem::new("Open…").shortcut(keys::OPEN)).rect;
+                    separator(ui);
+                    item(ui, MenuItem::new("Quit Teleprompter").shortcut(keys::QUIT));
+                });
+            });
+            output.textures_delta.clear();
+            shapes = output.shapes;
+        }
+        let text_x = |wanted: &str| {
+            shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.x),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{wanted} drawn"))
+        };
+        (text_x("Open…"), row, text_x("⌘O"))
+    }
+
+    #[test]
+    fn labels_sit_on_the_left_after_the_check_column() {
+        let (label_x, row, _) = draw_menu();
+        let offset = label_x - row.left();
+        assert!(
+            (ROW_PADDING + CHECK_COLUMN - 1.0..=ROW_PADDING + CHECK_COLUMN + 8.0).contains(&offset),
+            "label {offset} from the row's left"
+        );
+    }
+
+    #[test]
+    fn shortcuts_sit_on_the_right_and_the_menu_fits_its_rows() {
+        let (_, row, shortcut_x) = draw_menu();
+        assert!(
+            shortcut_x > row.center().x,
+            "shortcut at {shortcut_x} in {row:?}"
+        );
+        assert!(
+            row.width() >= MIN_MENU_WIDTH - 1.0 && row.width() <= MAX_MENU_WIDTH,
+            "{row:?}"
         );
     }
 }

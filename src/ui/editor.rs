@@ -39,6 +39,18 @@ pub enum EditorAction {
     SetPauseOnBlur(bool),
     /// Dock the Prompter under the camera, or put it back where it was.
     ToggleUnderCamera,
+    /// A target length for the talk, in seconds, or none.
+    SetTarget(Option<u32>),
+    /// Pick the speed that finishes the Script at the target length.
+    FitSpeedToTarget,
+    /// Load the Script's file again, dropping edits made here.
+    ReloadFromDisk,
+    /// Save the Script by itself a moment after typing stops.
+    SetAutosave(bool),
+    /// Bring back the untitled Script kept from last time.
+    RestoreRecovery,
+    /// Throw away the untitled Script kept from last time.
+    DiscardRecovery,
     /// A presentation clicker button was pressed.
     Clicker(crate::settings::clicker::ClickerAction),
     /// New clicker settings: the preset, or a custom key cleared.
@@ -100,6 +112,14 @@ pub enum PendingChoice<Next> {
     },
     /// The safe-setup advice for screen sharing.
     ShareTip,
+    /// The Script's file was changed by another app while it has unsaved edits here.
+    ChangedOnDisk {
+        name: String,
+    },
+    /// An untitled Script was kept from last time: bring it back?
+    RecoverUntitled {
+        text: String,
+    },
 }
 
 /// What the editor shows about screen-share safety.
@@ -116,13 +136,20 @@ pub fn script_popup(
     ui: &mut egui::Ui,
     document: &ScriptDocument,
     speed: SpeedLevel,
+    autosave: bool,
     buffer: &mut String,
     recent: &[PathBuf],
     actions: &mut Vec<EditorAction>,
 ) {
     ui.horizontal(|ui| {
         let name = document.display_name();
-        let (text, tip, color) = if document.is_dirty() {
+        let (text, tip, color) = if document.is_dirty() && autosave && document.path().is_some() {
+            (
+                format!("{name} · Saving…"),
+                "Saves by itself a moment after you stop typing",
+                ui.visuals().weak_text_color(),
+            )
+        } else if document.is_dirty() {
             (
                 format!("● {name}"),
                 "Unsaved changes",
@@ -572,6 +599,33 @@ pub fn choice_dialog<Next>(
                 if ui.button("Got it").clicked() {
                     actions.push(EditorAction::DismissShareTip);
                 }
+            }
+            PendingChoice::RecoverUntitled { text } => {
+                ui.heading("Bring back your untitled Script?");
+                let words = text.split_whitespace().count();
+                ui.label(format!(
+                    "Teleprompter kept an unsaved Script from last time ({words} words)."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Restore").clicked() {
+                        actions.push(EditorAction::RestoreRecovery);
+                    }
+                    if ui.button("Discard").clicked() {
+                        actions.push(EditorAction::DiscardRecovery);
+                    }
+                });
+            }
+            PendingChoice::ChangedOnDisk { name } => {
+                ui.heading(format!("\"{name}\" changed in another app"));
+                ui.label("You also have unsaved edits here. Load the new version, or keep yours?");
+                ui.horizontal(|ui| {
+                    if ui.button("Reload").clicked() {
+                        actions.push(EditorAction::ReloadFromDisk);
+                    }
+                    if ui.button("Keep mine").clicked() {
+                        actions.push(EditorAction::CancelChoice);
+                    }
+                });
             }
             PendingChoice::OpenLossy { path } => {
                 ui.heading("This file isn't UTF-8 or UTF-16 text");

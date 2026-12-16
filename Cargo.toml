@@ -1,6 +1,6 @@
 [package]
 name = "teleprompter"
-version = "0.1.0"
+version = "2026.12.0"
 edition = "2024"
 description = "A teleprompter that stays out of your screen share."
 license-file = "LICENSE"
@@ -15,6 +15,8 @@ out-dir = "target/packager"
 binaries = [{ path = "teleprompter", main = true }]
 # The bundled fonts' licence travels with them.
 resources = ["assets/fonts/OFL.txt"]
+icons = ["assets/icon/Teleprompter.icns"]
+copyright = "A teleprompter that stays out of your screen share."
 
 [package.metadata.packager.macos]
 # ScreenCaptureKit, used by "Test my share", arrived in macOS 12.3.
@@ -35,6 +37,7 @@ thiserror = "2"
 toml = "0.9"
 
 [dev-dependencies]
+resvg = "0.51.0"
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]

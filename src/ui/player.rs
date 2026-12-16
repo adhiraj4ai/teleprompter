@@ -47,6 +47,8 @@ pub struct PlayerView<'a, Next> {
     pub clicker: &'a crate::settings::clicker::Clicker,
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
+    pub target_seconds: Option<u32>,
+    pub autosave: bool,
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
@@ -245,7 +247,11 @@ impl Player {
         let choice_in_script = self.popups.script
             && matches!(
                 view.pending,
-                Some(PendingChoice::UnsavedChanges { .. } | PendingChoice::OpenLossy { .. })
+                Some(
+                    PendingChoice::UnsavedChanges { .. }
+                        | PendingChoice::OpenLossy { .. }
+                        | PendingChoice::ChangedOnDisk { .. }
+                )
             );
         let choice_in_settings = !choice_in_script
             && self.popups.settings
@@ -279,6 +285,7 @@ impl Player {
                 );
 
                 self.paint_focus_flash(ui, rect);
+                super::brand::show_logo(ui.ctx(), rect, TITLE_HEIGHT);
                 let show_topics = self.show_topics && rect.width() >= 520.0;
                 let topics_width = if show_topics {
                     (rect.width() * 0.23).clamp(175.0, 225.0)
@@ -301,7 +308,8 @@ impl Player {
 
                 if show_topics {
                     let topics_rect = egui::Rect::from_min_max(
-                        egui::pos2(rect.left(), rect.top() + TITLE_HEIGHT * alpha),
+                        // Below the logo even when the title strip has faded.
+                        egui::pos2(rect.left(), rect.top() + topics_top(rect, alpha)),
                         egui::pos2(
                             rect.left() + topics_width,
                             rect.bottom() - CONTROLS_HEIGHT * alpha,
@@ -418,6 +426,7 @@ impl Player {
                         ui,
                         view.document,
                         view.reading.speed(),
+                        view.autosave,
                         buffer,
                         view.recent,
                         actions,
@@ -444,6 +453,8 @@ impl Player {
                 reading: view.reading,
                 pause_on_blur: view.pause_on_blur,
                 resume_on_focus: view.resume_on_focus,
+                target_seconds: view.target_seconds,
+                autosave: view.autosave,
                 appearance: view.appearance,
                 mouse: view.mouse,
                 hotkeys: view.hotkeys,
@@ -564,6 +575,10 @@ impl Player {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
 
+        // Room for the logo, which is drawn on its own so it stays when the strip fades.
+        if super::brand::logo_rect(window_rect, TITLE_HEIGHT).is_some() {
+            ui.add_space(super::brand::LOGO_SIZE + 4.0);
+        }
         let menu = ui.add(IconButton::new(
             Icon::Menu,
             "Menu: open, save, share tips, quit",
@@ -879,14 +894,40 @@ fn control_bar<Next>(
         egui::vec2(ui.available_width(), 20.0),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            let remaining = format_duration(reading.remaining_seconds(view.end_offset, font));
-            let percent = (reading.progress(view.end_offset) * 100.0).round();
-            ui.label(
-                egui::RichText::new(format!("{percent:>3.0}%  −{remaining}"))
+            if let Some(target) = view.target_seconds {
+                use crate::reading::pace::{minutes_seconds, pace};
+                let pace = pace(
+                    reading.elapsed(),
+                    reading.progress(view.end_offset),
+                    target as f32,
+                );
+                let color = if pace.is_behind() {
+                    theme::ACCENT
+                } else {
+                    egui::Color32::from_gray(150)
+                };
+                ui.label(egui::RichText::new(pace.label()).monospace().color(color))
+                    .on_hover_text("Against the target length, for how far through you are");
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} / {}",
+                        minutes_seconds(pace.elapsed),
+                        minutes_seconds(pace.target)
+                    ))
                     .monospace()
                     .color(egui::Color32::from_gray(200)),
-            )
-            .on_hover_text("How far through, and time left at this speed");
+                )
+                .on_hover_text("Time spent reading, and the target length");
+            } else {
+                let remaining = format_duration(reading.remaining_seconds(view.end_offset, font));
+                let percent = (reading.progress(view.end_offset) * 100.0).round();
+                ui.label(
+                    egui::RichText::new(format!("{percent:>3.0}%  −{remaining}"))
+                        .monospace()
+                        .color(egui::Color32::from_gray(200)),
+                )
+                .on_hover_text("How far through, and time left at this speed");
+            }
             ui.add_space(6.0);
             let scrub_width = ui.available_width().max(80.0);
             if let Some(fraction) = scrub_bar(ui, scrub_width, view) {
@@ -1284,8 +1325,18 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 /// A Script or Settings window: always opaque, whatever the Prompter's transparency,
 /// with the system title bar's background hidden so the app draws a solid, themed
 /// title strip under the window buttons instead of a see-through one.
+/// How far below the window's top the topics list starts: under the title strip,
+/// or, once it fades, under the logo if there is one.
+fn topics_top(window: egui::Rect, alpha: f32) -> f32 {
+    if super::brand::logo_rect(window, TITLE_HEIGHT).is_some() {
+        TITLE_HEIGHT
+    } else {
+        TITLE_HEIGHT * alpha
+    }
+}
+
 fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::ViewportBuilder {
-    egui::ViewportBuilder::default()
+    let builder = egui::ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)
         .with_min_inner_size(min_size)
@@ -1293,7 +1344,11 @@ fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::View
         .with_transparent(false)
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
-        .with_title_shown(false)
+        .with_title_shown(false);
+    match super::brand::window_icon() {
+        Some(icon) => builder.with_icon(icon),
+        None => builder,
+    }
 }
 
 /// The solid title strip of a pop-up window; dragging it moves the window.

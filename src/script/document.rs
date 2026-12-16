@@ -121,7 +121,7 @@ impl ScriptDocument {
     }
 
     fn write_to(&mut self, path: &Path) -> Result<(), ScriptError> {
-        std::fs::write(path, encoding::encode(&self.text, self.encoding)).map_err(|source| {
+        write_atomically(path, &encoding::encode(&self.text, self.encoding)).map_err(|source| {
             ScriptError::Write {
                 path: path.to_path_buf(),
                 source,
@@ -152,6 +152,21 @@ fn read(path: &Path) -> Result<(ScriptFormat, Vec<u8>), ScriptError> {
 
 fn parse_for(path: Option<&Path>, text: &str, format: ScriptFormat) -> Vec<Block> {
     parse(text, format, path.and_then(Path::parent))
+}
+
+/// Writes `bytes` to a temporary file beside `path`, then puts it in place, so a crash
+/// or full disk mid-save never leaves half a Script. Keeps the old file's permissions.
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut temp_name = path.as_os_str().to_owned();
+    temp_name.push(".teleprompter-tmp");
+    let temp = PathBuf::from(temp_name);
+    std::fs::write(&temp, bytes)?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&temp, meta.permissions());
+    }
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
 }
 
 #[cfg(test)]

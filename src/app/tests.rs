@@ -47,6 +47,7 @@ struct Saved {
     load_notice: Option<String>,
     fail_saves: bool,
     saves: usize,
+    recovery: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -81,6 +82,19 @@ impl Store for MemoryStore {
     fn save_state(&self, state: &AppState) -> Result<(), StoreError> {
         self.0.borrow_mut().state = Some(state.clone());
         Ok(())
+    }
+
+    fn load_recovery(&self) -> Option<String> {
+        self.0.borrow().recovery.clone()
+    }
+
+    fn save_recovery(&self, text: &str) -> Result<(), StoreError> {
+        self.0.borrow_mut().recovery = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn clear_recovery(&self) {
+        self.0.borrow_mut().recovery = None;
     }
 }
 
@@ -1371,4 +1385,182 @@ fn a_clicker_key_the_app_already_uses_is_refused_with_a_notice() {
     ));
     assert!(app.settings().clicker.custom.is_empty());
     assert!(notice_texts(&app).iter().any(|t| t.contains("Space")));
+}
+
+#[test]
+fn fitting_the_speed_to_the_target_picks_a_level_that_ends_on_time() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    app.handle(EditorAction::TogglePlay);
+    app.handle(EditorAction::SetTarget(Some(1)));
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed().get(), crate::reading::SpeedLevel::MAX);
+    app.handle(EditorAction::SetTarget(Some(100_000)));
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed().get(), crate::reading::SpeedLevel::MIN);
+    assert!(
+        notice_texts(&app)
+            .iter()
+            .any(|t| t.starts_with("Speed set to"))
+    );
+    assert_eq!(app.settings().target_seconds, Some(100_000));
+}
+
+#[test]
+fn fitting_without_a_target_does_nothing() {
+    let (_dir, mut app) = playing_app(MemoryStore::default());
+    let before = app.reading().speed();
+    app.handle(EditorAction::FitSpeedToTarget);
+    assert_eq!(app.reading().speed(), before);
+}
+
+/// An app with [`SECTIONED`] open from a file and laid out, paused in the Q&A Section.
+fn app_in_qa() -> (tempfile::TempDir, PathBuf, TeleprompterApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(&dir, "talk.md", SECTIONED);
+    let mut app = app(FakeDialogs::default());
+    app.open_path(&path);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors);
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    app.handle(EditorAction::Jump(Jump::NextSection));
+    assert_eq!(app.reading().offset(), 300.0);
+    (dir, path, app)
+}
+
+const SECTIONED_WITH_NEW_TOP: &str =
+    "Welcome, everyone.\n\n## Agenda\n\nToday.\n\n## Demo\n\nShow it.\n\n## Q&A\n\nAsk away.\n";
+
+#[test]
+fn a_script_changed_in_another_app_reloads_and_keeps_the_place() {
+    let (_dir, path, mut app) = app_in_qa();
+    std::fs::write(&path, SECTIONED_WITH_NEW_TOP).unwrap();
+
+    app.check_file(10.0);
+    assert_eq!(
+        app.document().text(),
+        SECTIONED,
+        "waits for the change to settle"
+    );
+    app.check_file(11.0);
+    assert_eq!(app.document().text(), SECTIONED_WITH_NEW_TOP);
+    assert!(notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+
+    // The new layout has one more Section above Q&A.
+    app.apply_layout(
+        800.0,
+        Anchors::new(
+            vec![0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0],
+            vec![100.0, 300.0, 500.0],
+        ),
+    );
+    assert_eq!(app.reading().offset(), 500.0, "still at Q&A");
+}
+
+#[test]
+fn unsaved_edits_ask_before_reloading() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nMy edit.\n");
+    app.handle(EditorAction::TextChanged);
+    std::fs::write(&path, SECTIONED_WITH_NEW_TOP).unwrap();
+    app.check_file(10.0);
+    app.check_file(11.0);
+    assert!(matches!(
+        app.pending,
+        Some(PendingChoice::ChangedOnDisk { .. })
+    ));
+    assert!(app.document().text().ends_with("My edit.\n"));
+
+    app.handle(EditorAction::ReloadFromDisk);
+    assert_eq!(app.document().text(), SECTIONED_WITH_NEW_TOP);
+    assert!(app.pending.is_none());
+}
+
+#[test]
+fn the_apps_own_save_does_not_trigger_a_reload() {
+    let (_dir, _path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nMore.\n");
+    app.handle(EditorAction::TextChanged);
+    app.handle(EditorAction::Save);
+    app.check_file(10.0);
+    app.check_file(11.0);
+    assert!(!notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+    assert!(app.pending.is_none());
+}
+
+#[test]
+fn the_script_saves_itself_a_moment_after_typing_stops() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nAdded.\n");
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(1.0);
+    assert!(app.document().is_dirty(), "not while typing");
+    app.autosave_tick(1.6);
+    assert!(!app.document().is_dirty());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("Added.\n")
+    );
+    // Its own save is not reported as a change from another app.
+    app.check_file(5.0);
+    app.check_file(6.0);
+    assert!(!notice_texts(&app).iter().any(|t| t.starts_with("Reloaded")));
+}
+
+#[test]
+fn with_autosave_off_edits_wait_for_a_save() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.handle(EditorAction::SetAutosave(false));
+    app.edit_buffer.push_str("\nAdded.\n");
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(5.0);
+    assert!(app.document().is_dirty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), SECTIONED);
+    assert!(!app.settings().autosave);
+}
+
+#[test]
+fn quitting_with_autosave_saves_instead_of_asking() {
+    let (_dir, path, mut app) = app_in_qa();
+    app.edit_buffer.push_str("\nLast words.\n");
+    app.handle(EditorAction::TextChanged);
+    app.handle(EditorAction::Quit);
+    assert!(app.pending.is_none());
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("Last words.\n")
+    );
+}
+
+#[test]
+fn an_untitled_script_is_kept_and_offered_back_next_time() {
+    let store = MemoryStore::default();
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.edit_buffer = "A draft.".to_owned();
+    app.handle(EditorAction::TextChanged);
+    app.autosave_tick(0.0);
+    app.autosave_tick(2.0);
+    assert_eq!(store.0.borrow().recovery.as_deref(), Some("A draft."));
+
+    let mut next = app_with(FakeDialogs::default(), store.clone());
+    assert!(matches!(
+        next.pending,
+        Some(PendingChoice::RecoverUntitled { .. })
+    ));
+    next.handle(EditorAction::RestoreRecovery);
+    assert_eq!(next.document().text(), "A draft.");
+    assert!(next.document().is_dirty());
+}
+
+#[test]
+fn discarding_the_kept_script_forgets_it() {
+    let store = MemoryStore::default();
+    store.0.borrow_mut().recovery = Some("Old draft.".to_owned());
+    let mut app = app_with(FakeDialogs::default(), store.clone());
+    app.handle(EditorAction::DiscardRecovery);
+    assert!(app.pending.is_none());
+    assert_eq!(store.0.borrow().recovery, None);
 }

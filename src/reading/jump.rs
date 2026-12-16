@@ -50,6 +50,44 @@ impl Anchors {
             .rposition(|&start| start <= offset + AT_ANCHOR)
     }
 
+    /// Where the Reading line is, as a Section (if any) and how many paragraph starts
+    /// past that Section's (or the Script's) beginning, so the place can be found again
+    /// after the Script changes.
+    pub fn place_at(&self, offset: f32) -> (Option<usize>, usize) {
+        let section = self.section_at(offset);
+        let from = section.map_or(f32::NEG_INFINITY, |s| self.sections[s] - AT_ANCHOR);
+        let passed = self
+            .paragraphs
+            .iter()
+            .filter(|&&p| p >= from && p <= offset + AT_ANCHOR)
+            .count();
+        (section, passed.saturating_sub(1))
+    }
+
+    /// The offset of the paragraph `n` starts into Section `section` (or into the Script
+    /// when `None`), stopping at that Section's last paragraph.
+    pub fn place_offset(&self, section: Option<usize>, n: usize) -> Option<f32> {
+        let (from, to) = match section {
+            Some(s) => (
+                *self.sections.get(s)? - AT_ANCHOR,
+                self.sections
+                    .get(s + 1)
+                    .map_or(f32::INFINITY, |next| next - AT_ANCHOR),
+            ),
+            None => (f32::NEG_INFINITY, f32::INFINITY),
+        };
+        let inside: Vec<f32> = self
+            .paragraphs
+            .iter()
+            .copied()
+            .filter(|&p| p >= from && p < to)
+            .collect();
+        inside
+            .get(n.min(inside.len().saturating_sub(1)))
+            .copied()
+            .or_else(|| section.and_then(|s| self.section_offset(s)))
+    }
+
     /// Where Section `index` (counted from 0) starts.
     pub fn section_offset(&self, index: usize) -> Option<f32> {
         self.sections.get(index).copied()
@@ -137,5 +175,27 @@ mod tests {
         assert_eq!(anchors.section_at(300.0), Some(1));
         assert_eq!(anchors.section_offset(1), Some(250.0));
         assert_eq!(anchors.section_offset(2), None);
+    }
+
+    #[test]
+    fn a_place_is_a_section_and_paragraphs_into_it() {
+        let a = anchors();
+        assert_eq!(a.place_at(120.0), (Some(0), 1));
+        assert_eq!(a.place_at(400.0), (Some(1), 1));
+        assert_eq!(a.place_offset(Some(1), 1), Some(400.0));
+        assert_eq!(
+            a.place_offset(Some(0), 9),
+            Some(100.0),
+            "stays in its Section"
+        );
+        assert_eq!(a.place_offset(Some(5), 0), None);
+    }
+
+    #[test]
+    fn without_sections_a_place_counts_from_the_top() {
+        let a = Anchors::new(vec![0.0, 50.0, 90.0], vec![]);
+        assert_eq!(a.place_at(60.0), (None, 1));
+        assert_eq!(a.place_offset(None, 2), Some(90.0));
+        assert_eq!(a.place_offset(None, 7), Some(90.0));
     }
 }

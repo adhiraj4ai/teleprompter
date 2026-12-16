@@ -1,5 +1,6 @@
 //! The Script: the text the presenter reads, loaded from a `.txt` or `.md` file.
 
+pub mod autosave;
 mod cue;
 mod document;
 mod encoding;
@@ -10,6 +11,7 @@ mod markdown;
 mod model;
 mod parse;
 mod stats;
+pub mod watch;
 
 pub use document::ScriptDocument;
 pub use encoding::TextEncoding;

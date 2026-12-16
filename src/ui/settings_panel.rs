@@ -49,6 +49,8 @@ pub struct SettingsView<'a> {
     pub reading: &'a Reading,
     pub pause_on_blur: bool,
     pub resume_on_focus: bool,
+    pub target_seconds: Option<u32>,
+    pub autosave: bool,
     pub appearance: &'a Appearance,
     pub mouse: MouseActions,
     pub hotkeys: &'a Bindings,
@@ -176,6 +178,54 @@ fn look(
     }
 }
 
+/// "Target length": a switch, the length as mm:ss, and a button that fits the speed.
+fn target_length(ui: &mut egui::Ui, target: Option<u32>, actions: &mut Vec<EditorAction>) {
+    use crate::reading::pace::{minutes_seconds, parse_length};
+    let text_id = egui::Id::unique("target-length-text");
+    let mut on = target.is_some();
+    ui.horizontal(|ui| {
+        let switch = ui
+            .add(Switch::new(&mut on, "Target length"))
+            .on_hover_text("Shows elapsed time and whether you're ahead or behind");
+        if switch.changed() {
+            let length = if on {
+                ui.data(|d| d.get_temp::<String>(text_id))
+                    .and_then(|t| parse_length(&t))
+                    .or(Some(10 * 60))
+            } else {
+                None
+            };
+            actions.push(EditorAction::SetTarget(length));
+        }
+        if let Some(seconds) = target {
+            let mut text = ui
+                .data(|d| d.get_temp::<String>(text_id))
+                .filter(|t| parse_length(t).is_some() || ui.memory(|m| m.has_focus(text_id)))
+                .unwrap_or_else(|| minutes_seconds(seconds as f32));
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .id(text_id)
+                    .desired_width(56.0)
+                    .hint_text("mm:ss"),
+            );
+            if field.changed()
+                && let Some(length) = parse_length(&text)
+                && length != seconds
+            {
+                actions.push(EditorAction::SetTarget(Some(length)));
+            }
+            ui.data_mut(|d| d.insert_temp(text_id, text));
+            if ui
+                .button("Fit speed")
+                .on_hover_text("Set the speed so the rest of the Script ends on time")
+                .clicked()
+            {
+                actions.push(EditorAction::FitSpeedToTarget);
+            }
+        }
+    });
+}
+
 fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorAction>) {
     let reading = view.reading;
     egui::Grid::new("reading")
@@ -195,6 +245,17 @@ fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorA
             });
             ui.end_row();
         });
+    target_length(ui, view.target_seconds, actions);
+    let mut autosave = view.autosave;
+    let switch = ui
+        .add(Switch::new(&mut autosave, "Save the Script automatically"))
+        .on_hover_text(
+            "Saves a moment after you stop typing. An untitled Script is kept safe until \
+             you save it.",
+        );
+    if switch.changed() {
+        actions.push(EditorAction::SetAutosave(autosave));
+    }
     let mut countdown = reading.countdown_enabled();
     if ui
         .add(Switch::new(

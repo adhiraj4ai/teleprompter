@@ -6,8 +6,9 @@ warning once; after that it opens normally.
 
 ## macOS (Apple silicon and Intel, macOS 12.3 or later)
 
-1. Download `Teleprompter-…-macos-universal.zip` and double-click it to unzip.
-2. Drag **Teleprompter.app** into your **Applications** folder.
+1. Download `Teleprompter-…-macos-universal.dmg` and double-click it. (The `.zip` holds
+   the same app: double-click it to unzip.)
+2. Drag **Teleprompter.app** onto the **Applications** shortcut beside it.
 3. Double-click it. macOS says it "can't be opened" or "can't verify" it. Click **Done**
    (or **OK**). Don't move it to the Bin.
 4. Open **System Settings › Privacy & Security**. Scroll down to the message about
@@ -23,6 +24,13 @@ warning: use **Open Anyway** as above.
 - Binding a **media key** (⏯ ⏭ ⏮) as a global hotkey asks for **Accessibility**.
 
 Ordinary hotkeys such as ⌃⌥Space need no permission.
+
+### Building the app yourself
+
+From a checkout, `scripts/package-macos.sh` builds `target/macos/Teleprompter.app` and
+`target/macos/Teleprompter-<version>.dmg` (ad-hoc signed, for your own Mac). Drag the app
+to Applications from the DMG. Because it isn't signed with a Developer ID, the first launch
+needs **Open Anyway** as above. `--icon` re-renders the icon from `assets/icon/teleprompter.svg`.
 
 ## Windows (Windows 10 or 11, 64-bit)
 
