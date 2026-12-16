@@ -295,7 +295,7 @@ impl<'a> Builder<'a> {
             return;
         }
         if marker.is_none() && self.only_images() {
-            let images: Vec<_> = self.inline.drain(..).collect();
+            let images = std::mem::take(&mut self.inline);
             for inline in images {
                 if let Inline::Image { source, alt } = inline {
                     self.push_block(Block::Image { source, alt });
