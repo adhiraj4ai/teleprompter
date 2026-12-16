@@ -164,7 +164,7 @@ impl TeleprompterApp {
             appearance: launch.appearance,
             mouse: launch.mouse,
             hotkeys: launch.hotkeys,
-            player: Player::default(),
+            player: Player::with_layout(state.layout),
             prompter_visible: true,
             end_offset: 0.0,
             anchors: Anchors::default(),
@@ -687,6 +687,7 @@ impl eframe::App for TeleprompterApp {
         for action in output.actions {
             self.handle(action);
         }
+        self.state.layout = self.player.layout();
         self.apply_layout(output.prompter.end_offset, output.prompter.anchors);
         for event in output.prompter.events {
             self.handle_prompter(event);

@@ -9,7 +9,9 @@ use eframe::egui;
 use crate::hotkeys::Bindings;
 use crate::reading::{Jump, Phase, Reading, SpeedLevel};
 use crate::script::{ScriptDocument, SectionTopic};
-use crate::settings::{Appearance, MouseActions, Placement, Point, Size};
+use crate::settings::{
+    Appearance, MouseActions, Placement, Point, Size, WindowFrame, WindowLayout,
+};
 
 use super::chrome::{
     ChromeFade, ControlGroups, Popups, TopicFollower, TopicState, format_duration, topic_state,
@@ -68,9 +70,59 @@ pub fn settings_viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("settings-popup")
 }
 
+/// Where one pop-up window sits, remembered between launches.
+#[derive(Default)]
+struct PopupPlace {
+    /// Its latest frame on screen, or the one from last launch until it opens.
+    remembered: Option<WindowFrame>,
+    /// The frame it opened with, kept fixed while open so moving it isn't undone.
+    opened_with: Option<WindowFrame>,
+    open: bool,
+}
+
+impl PopupPlace {
+    /// The builder for the pop-up, placed where it was last time.
+    fn builder(&mut self, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+        if !self.open {
+            self.open = true;
+            self.opened_with = self.remembered;
+        }
+        match self.opened_with {
+            Some(frame) => builder
+                .with_position([frame.position.x, frame.position.y])
+                .with_inner_size([frame.size.width, frame.size.height]),
+            None => builder,
+        }
+    }
+
+    /// Notes where the open pop-up is now.
+    fn track(&mut self, ctx: &egui::Context) {
+        let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+        if let (Some(outer), Some(inner)) = (outer, inner) {
+            let frame = WindowFrame {
+                position: Point {
+                    x: outer.min.x,
+                    y: outer.min.y,
+                },
+                size: Size {
+                    width: inner.width(),
+                    height: inner.height(),
+                },
+            };
+            self.remembered = frame.sanitized().or(self.remembered);
+        }
+    }
+
+    fn closed(&mut self) {
+        self.open = false;
+    }
+}
+
 /// Window state that lives between frames.
 #[derive(Default)]
 pub struct Player {
+    script_place: PopupPlace,
+    settings_place: PopupPlace,
     popups: Popups,
     show_topics: bool,
     topic_follower: TopicFollower,
@@ -88,6 +140,26 @@ pub struct Player {
 }
 
 impl Player {
+    /// A window laid out as it was last time.
+    pub fn with_layout(layout: WindowLayout) -> Self {
+        let mut player = Self {
+            show_topics: !layout.topics_hidden,
+            ..Self::default()
+        };
+        player.script_place.remembered = layout.script_popup;
+        player.settings_place.remembered = layout.settings_popup;
+        player
+    }
+
+    /// The layout to remember for next time.
+    pub fn layout(&self) -> WindowLayout {
+        WindowLayout {
+            topics_hidden: !self.show_topics,
+            script_popup: self.script_place.remembered,
+            settings_popup: self.settings_place.remembered,
+        }
+    }
+
     pub fn popups(&self) -> Popups {
         self.popups
     }
@@ -103,7 +175,6 @@ impl Player {
         let mut out = PlayerOutput::default();
         if !self.started {
             self.started = true;
-            self.show_topics = true;
             // Start with pop-ups closed; Script and Settings open on click or shortcut.
             // Debug builds only: open both pop-ups, for screenshots while developing.
             #[cfg(debug_assertions)]
@@ -262,19 +333,22 @@ impl Player {
         };
 
         if self.popups.script {
-            let builder = egui::ViewportBuilder::default()
-                .with_title("Script — Teleprompter")
-                .with_inner_size([560.0, 480.0])
-                .with_min_inner_size([380.0, 280.0])
-                .with_resizable(true)
-                .with_drag_and_drop(true)
-                .with_window_level(level);
+            let builder = self.script_place.builder(
+                egui::ViewportBuilder::default()
+                    .with_title("Script — Teleprompter")
+                    .with_inner_size([560.0, 480.0])
+                    .with_min_inner_size([380.0, 280.0])
+                    .with_resizable(true)
+                    .with_drag_and_drop(true)
+                    .with_window_level(level),
+            );
             let mut close_script = false;
             ctx.show_viewport_immediate(script_viewport_id(), builder, |ui, _class| {
                 let popup_ctx = ui.ctx().clone();
                 if popup_ctx.input(|i| i.viewport().close_requested()) {
                     close_script = true;
                 }
+                self.script_place.track(&popup_ctx);
                 if self.script_always_on_top != Some(view.appearance.always_on_top) {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.script_always_on_top = Some(view.appearance.always_on_top);
@@ -296,16 +370,19 @@ impl Player {
                 self.popups.script = false;
             }
         } else {
+            self.script_place.closed();
             self.script_always_on_top = None;
         }
 
         if self.popups.settings {
-            let builder = egui::ViewportBuilder::default()
-                .with_title("Settings — Teleprompter")
-                .with_inner_size([480.0, 460.0])
-                .with_min_inner_size([380.0, 320.0])
-                .with_resizable(true)
-                .with_window_level(level);
+            let builder = self.settings_place.builder(
+                egui::ViewportBuilder::default()
+                    .with_title("Settings — Teleprompter")
+                    .with_inner_size([480.0, 460.0])
+                    .with_min_inner_size([380.0, 320.0])
+                    .with_resizable(true)
+                    .with_window_level(level),
+            );
             let settings = SettingsView {
                 reading: view.reading,
                 appearance: view.appearance,
@@ -319,6 +396,7 @@ impl Player {
                 if popup_ctx.input(|i| i.viewport().close_requested()) {
                     close_settings = true;
                 }
+                self.settings_place.track(&popup_ctx);
                 if self.settings_always_on_top != Some(view.appearance.always_on_top) {
                     popup_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     self.settings_always_on_top = Some(view.appearance.always_on_top);
@@ -338,6 +416,7 @@ impl Player {
                 self.popups.settings = false;
             }
         } else {
+            self.settings_place.closed();
             self.settings_always_on_top = None;
         }
     }
@@ -1030,4 +1109,61 @@ pub fn install_style(ctx: &egui::Context) {
         style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
         style.visuals.panel_fill = POPUP_FILL;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_from_last_launch_comes_back_unchanged() {
+        let layout = WindowLayout {
+            topics_hidden: true,
+            script_popup: Some(WindowFrame {
+                position: Point { x: 12.0, y: 34.0 },
+                size: Size {
+                    width: 600.0,
+                    height: 500.0,
+                },
+            }),
+            settings_popup: None,
+        };
+        assert_eq!(Player::with_layout(layout).layout(), layout);
+        assert!(
+            !Player::with_layout(WindowLayout::default())
+                .layout()
+                .topics_hidden
+        );
+    }
+
+    #[test]
+    fn a_pop_up_opens_where_it_was_and_keeps_that_spot_while_open() {
+        let frame = WindowFrame {
+            position: Point { x: 50.0, y: 70.0 },
+            size: Size {
+                width: 500.0,
+                height: 400.0,
+            },
+        };
+        let mut place = PopupPlace {
+            remembered: Some(frame),
+            ..PopupPlace::default()
+        };
+        let builder = place.builder(egui::ViewportBuilder::default());
+        assert_eq!(builder.position, Some(egui::pos2(50.0, 70.0)));
+        assert_eq!(builder.inner_size, Some(egui::vec2(500.0, 400.0)));
+
+        // Moved by hand while open: the builder keeps the opening spot.
+        place.remembered = Some(WindowFrame {
+            position: Point { x: 300.0, y: 70.0 },
+            ..frame
+        });
+        let builder = place.builder(egui::ViewportBuilder::default());
+        assert_eq!(builder.position, Some(egui::pos2(50.0, 70.0)));
+
+        // Reopened: it comes back where it was left.
+        place.closed();
+        let builder = place.builder(egui::ViewportBuilder::default());
+        assert_eq!(builder.position, Some(egui::pos2(300.0, 70.0)));
+    }
 }
