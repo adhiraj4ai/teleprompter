@@ -7,7 +7,7 @@ mod placement;
 mod recent;
 mod state;
 
-pub use appearance::{Appearance, FontSize, Rgb};
+pub use appearance::{Appearance, FontSize, ReadingFont, Rgb};
 pub use mouse::{
     ClickAction, DoubleClickAction, MouseActions, MouseInput, WheelAction, WheelNotches,
 };

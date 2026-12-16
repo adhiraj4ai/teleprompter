@@ -7,7 +7,8 @@ use crate::hotkeys::{Bindings, HotkeyAction};
 use crate::platform::ShareSafety;
 use crate::reading::{Reading, SpeedLevel};
 use crate::settings::{
-    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Rgb, WheelAction,
+    Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, ReadingFont,
+    Rgb, WheelAction,
 };
 
 use super::editor::{EditorAction, ShareView};
@@ -110,6 +111,28 @@ fn look(
                 ui.label(format!("{percent:.0} %"));
             });
             edited.set_transparency(percent / 100.0);
+            ui.end_row();
+
+            ui.label("Font");
+            egui::ComboBox::from_id_salt("reading-font")
+                .selected_text(edited.font.label())
+                .popup_style(menu::style_modifier())
+                .show_ui(ui, |ui| {
+                    for font in ReadingFont::ALL {
+                        let here = super::fonts::available(ui.ctx(), font);
+                        let label = if here {
+                            font.label().to_owned()
+                        } else {
+                            format!("{} (not on this computer)", font.label())
+                        };
+                        let row = menu::MenuItem::new(&label)
+                            .checked(edited.font == font)
+                            .enabled(here);
+                        if menu::item(ui, row).clicked() {
+                            edited.font = font;
+                        }
+                    }
+                });
             ui.end_row();
 
             ui.label("Text colour");

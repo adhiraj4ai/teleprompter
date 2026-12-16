@@ -147,7 +147,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
             // Cmd/Ctrl + and − size the Prompter text instead of zooming the whole UI.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-            crate::ui::fonts::install(&cc.egui_ctx);
+            let font_report = crate::ui::fonts::install(&cc.egui_ctx);
             crate::ui::theme::install(&cc.egui_ctx);
             let store: Box<dyn Store> = match FileStore::in_config_dir() {
                 Some(store) => Box::new(store),
@@ -166,6 +166,12 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 share_safety: Os::current().share_safety(),
                 share_tester: crate::platform::share_tester(),
             });
+            if font_report.unavailable.contains(&app.appearance.font) {
+                app.report_error(format!(
+                    "The font {} isn't on this computer, so the Script uses Atkinson Hyperlegible.",
+                    app.appearance.font.label()
+                ));
+            }
             if let Some(err) = hotkey_error {
                 app.report_error(format!(
                     "Global hotkeys are unavailable ({err}). The app still works with its own controls."
@@ -921,6 +927,7 @@ impl eframe::App for TeleprompterApp {
         self.reading
             .tick(dt, self.appearance.font_size.points(), self.end_offset);
 
+        crate::ui::fonts::set_current(&ctx, self.appearance.font);
         self.run_menu_bar(&ctx);
         let topics = self.section_topics();
         let view = PlayerView {

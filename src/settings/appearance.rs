@@ -49,9 +49,53 @@ impl Default for FontSize {
     }
 }
 
+/// The typeface the Script is read in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ReadingFont {
+    /// Atkinson Hyperlegible, bundled: made for telling letters apart at a glance.
+    #[default]
+    Hyperlegible,
+    /// The system's own sans serif: San Francisco on macOS, Segoe UI on Windows.
+    System,
+    /// The system's serif: New York on macOS, Georgia on Windows.
+    Serif,
+}
+
+impl ReadingFont {
+    pub const ALL: [Self; 3] = [Self::Hyperlegible, Self::System, Self::Serif];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hyperlegible => "Atkinson Hyperlegible",
+            Self::System if cfg!(target_os = "windows") => "Segoe UI",
+            Self::System => "San Francisco",
+            Self::Serif if cfg!(target_os = "windows") => "Georgia",
+            Self::Serif => "New York",
+        }
+    }
+
+    /// The name used in the settings file.
+    pub fn key_name(self) -> &'static str {
+        match self {
+            Self::Hyperlegible => "hyperlegible",
+            Self::System => "system",
+            Self::Serif => "serif",
+        }
+    }
+
+    /// The font a settings-file name stands for; unknown names get the default.
+    pub fn from_key(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|font| font.key_name() == name)
+            .unwrap_or_default()
+    }
+}
+
 /// Everything about how the Prompter window looks and sits on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Appearance {
+    pub font: ReadingFont,
     pub font_size: FontSize,
     pub text_color: Rgb,
     pub background_color: Rgb,
@@ -67,6 +111,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            font: ReadingFont::default(),
             font_size: FontSize::DEFAULT,
             text_color: Rgb::WHITE,
             background_color: Rgb::BLACK,

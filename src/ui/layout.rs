@@ -12,6 +12,7 @@ use super::fonts;
 /// Visual settings the layout depends on.
 #[derive(Debug, Clone, Copy)]
 pub struct TextStyle {
+    pub font: crate::settings::ReadingFont,
     pub font_size: f32,
     pub color: egui::Color32,
     pub cue_color: egui::Color32,
@@ -230,7 +231,11 @@ impl LayoutBuilder<'_> {
         } else {
             egui::FontId::new(
                 size,
-                fonts::family(bold || style.strong || style.cue, style.emphasis),
+                fonts::family(
+                    self.style.font,
+                    bold || style.strong || style.cue,
+                    style.emphasis,
+                ),
             )
         };
         let color = if style.cue {

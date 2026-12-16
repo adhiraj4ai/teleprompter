@@ -11,7 +11,7 @@ use crate::hotkeys::{Binding, Bindings, HotkeyAction};
 use crate::reading::SpeedLevel;
 use crate::settings::{
     AppState, Appearance, ClickAction, DoubleClickAction, FontSize, MouseActions, Placement, Point,
-    RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
+    ReadingFont, RecentScripts, Rgb, Settings, Size, WheelAction, WindowFrame, WindowLayout,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,6 +26,7 @@ pub struct SettingsFile {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct PrompterSection {
+    font: String,
     font_size: f32,
     text_color: HexColor,
     background_color: HexColor,
@@ -235,6 +236,7 @@ impl From<&Settings> for SettingsFile {
         let a = &settings.appearance;
         Self {
             prompter: PrompterSection {
+                font: a.font.key_name().to_owned(),
                 font_size: a.font_size.points(),
                 text_color: HexColor(a.text_color),
                 background_color: HexColor(a.background_color),
@@ -259,6 +261,7 @@ impl From<SettingsFile> for Settings {
     fn from(file: SettingsFile) -> Self {
         let p = file.prompter;
         let mut appearance = Appearance {
+            font: ReadingFont::from_key(&p.font),
             font_size: FontSize::new(p.font_size),
             text_color: p.text_color.0,
             background_color: p.background_color.0,
@@ -576,5 +579,29 @@ countdown = false
         let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
         let back: SettingsFile = toml::from_str(&text).expect("parses");
         assert!(!Settings::from(back).pause_on_blur);
+    }
+
+    #[test]
+    fn the_reading_font_is_remembered() {
+        let mut settings = Settings::default();
+        settings.appearance.font = ReadingFont::Serif;
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        assert!(text.contains("font = \"serif\""), "{text}");
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert_eq!(Settings::from(back).appearance.font, ReadingFont::Serif);
+    }
+
+    #[test]
+    fn older_or_unknown_font_settings_get_atkinson_hyperlegible() {
+        let old: SettingsFile = toml::from_str("[prompter]\nfont_size = 50.0\n").expect("parses");
+        assert_eq!(
+            Settings::from(old).appearance.font,
+            ReadingFont::Hyperlegible
+        );
+        let odd: SettingsFile = toml::from_str("[prompter]\nfont = \"comic\"\n").expect("parses");
+        assert_eq!(
+            Settings::from(odd).appearance.font,
+            ReadingFont::Hyperlegible
+        );
     }
 }

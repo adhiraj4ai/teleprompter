@@ -16,7 +16,7 @@ use super::{fonts, prompter, theme};
 use crate::script::{
     ScriptDocument, ScriptFormat, ScriptStats, SourceRun, SourceStyle, highlight_markdown, stats,
 };
-use crate::settings::{Appearance, MouseActions};
+use crate::settings::{Appearance, MouseActions, ReadingFont};
 
 /// What the presenter asked for this frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,7 +153,7 @@ pub fn script_popup(
                     let mut job = if markdown {
                         markdown_job(ui, text.as_str())
                     } else {
-                        plain_job(text.as_str())
+                        plain_job(text.as_str(), fonts::current(ui.ctx()))
                     };
                     job.wrap.max_width = wrap;
                     ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -220,11 +220,11 @@ pub fn toggle_preview(ctx: &egui::Context) {
 const EDITOR_FONT: f32 = 15.0;
 
 /// A plain-text Script: one even style, nothing interpreted.
-fn plain_job(text: &str) -> egui::text::LayoutJob {
+fn plain_job(text: &str, font: ReadingFont) -> egui::text::LayoutJob {
     egui::text::LayoutJob::single_section(
         text.to_owned(),
         egui::TextFormat::simple(
-            egui::FontId::new(EDITOR_FONT, fonts::family(false, false)),
+            egui::FontId::new(EDITOR_FONT, fonts::family(font, false, false)),
             egui::Color32::from_gray(225),
         ),
     )
@@ -233,6 +233,7 @@ fn plain_job(text: &str) -> egui::text::LayoutJob {
 /// A Markdown Script, styled as it's typed. The parse is cached by the text's hash, so
 /// redrawing without edits doesn't parse again.
 fn markdown_job(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = fonts::current(ui.ctx());
     let hash = egui::util::hash(text);
     let id = egui::Id::unique("script-highlight-cache");
     let runs = ui.data_mut(
@@ -247,16 +248,20 @@ fn markdown_job(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
     );
     let mut job = egui::text::LayoutJob::default();
     for run in runs.iter() {
-        job.append(&text[run.range.clone()], 0.0, source_format(run.style));
+        job.append(
+            &text[run.range.clone()],
+            0.0,
+            source_format(run.style, font),
+        );
     }
     if runs.is_empty() {
-        job.append(text, 0.0, source_format(SourceStyle::default()));
+        job.append(text, 0.0, source_format(SourceStyle::default(), font));
     }
     job
 }
 
 /// How one kind of Markdown source text looks in the editor.
-pub fn source_format(style: SourceStyle) -> egui::TextFormat {
+pub fn source_format(style: SourceStyle, font: ReadingFont) -> egui::TextFormat {
     let size = match style.heading {
         1 => EDITOR_FONT * 1.6,
         2 => EDITOR_FONT * 1.35,
@@ -267,7 +272,7 @@ pub fn source_format(style: SourceStyle) -> egui::TextFormat {
     let family = if style.code && style.heading == 0 {
         egui::FontFamily::Monospace
     } else {
-        fonts::family(bold, style.emphasis)
+        fonts::family(font, bold, style.emphasis)
     };
     let size = if style.code { size * 0.92 } else { size };
     let mut color = if style.heading > 0 {
@@ -310,6 +315,7 @@ fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block]) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let style = TextStyle {
+                font: fonts::current(ui.ctx()),
                 font_size: 20.0,
                 color: egui::Color32::WHITE,
                 cue_color: theme::CUE,
