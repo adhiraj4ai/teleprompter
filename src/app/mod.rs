@@ -274,6 +274,8 @@ pub struct TeleprompterApp {
     /// Save the Script by itself a moment after typing stops.
     autosave: bool,
     autosave_timer: Debounce,
+    /// Keep the windows out of screen shares.
+    hide_from_shares: bool,
 }
 
 /// Where the presenter was in a Script, found again after it's reloaded.
@@ -350,6 +352,7 @@ impl TeleprompterApp {
             restore_place: None,
             autosave: launch.autosave,
             autosave_timer: Debounce::default(),
+            hide_from_shares: launch.hide_from_shares,
         }
     }
 
@@ -367,6 +370,7 @@ impl TeleprompterApp {
             resume_on_focus: self.resume_on_focus,
             target_seconds: self.target_seconds,
             autosave: self.autosave,
+            hide_from_shares: self.hide_from_shares,
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
             clicker: self.clicker.clone(),
@@ -381,8 +385,9 @@ impl TeleprompterApp {
         self.prompter_visible
     }
 
+    /// How safe the windows are from shares, the presenter's choice included.
     pub fn share_safety(&self) -> ShareSafety {
-        self.share_safety
+        self.share_safety.with_hiding(self.hide_from_shares)
     }
 
     pub fn share_test_running(&self) -> bool {
@@ -392,6 +397,13 @@ impl TeleprompterApp {
     /// Starts "Test my share". The result arrives through [`Self::poll_share_test`].
     fn start_share_test(&mut self) {
         if self.share_test.is_some() || !self.share_tester.available() {
+            return;
+        }
+        if !self.hide_from_shares {
+            self.notices.info(
+                "Share test: Hide from Screen Sharing is off, so the Prompter can be captured, \
+                 on purpose. Turn it on to keep it out of your share.",
+            );
             return;
         }
         let (sender, receiver) = mpsc::channel();
@@ -642,6 +654,17 @@ impl TeleprompterApp {
                 self.autosave_timer.note_edit();
             }
             EditorAction::SetAutosave(enabled) => self.autosave = enabled,
+            EditorAction::SetHideFromShares(hide) => {
+                if hide != self.hide_from_shares {
+                    self.hide_from_shares = hide;
+                    if hide {
+                        self.notices.info("Hidden from screen sharing again.");
+                    } else {
+                        self.notices
+                            .info("Teleprompter is now visible in screen shares and recordings.");
+                    }
+                }
+            }
             EditorAction::RestoreRecovery => {
                 if let Some(PendingChoice::RecoverUntitled { text }) = self.pending.take() {
                     self.replace_document(ScriptDocument::new_untitled());
@@ -1142,6 +1165,7 @@ impl TeleprompterApp {
             mirror: self.appearance.mirror,
             always_on_top: self.appearance.always_on_top,
             under_camera: self.appearance.placement == Placement::UnderCamera,
+            hide_from_shares: self.hide_from_shares,
             typing: self.player.typing(),
             recent: self.state.recent.paths().to_vec(),
         };
@@ -1166,6 +1190,9 @@ impl TeleprompterApp {
                 let mut appearance = self.appearance.clone();
                 appearance.always_on_top = !appearance.always_on_top;
                 self.handle(EditorAction::SetAppearance(appearance));
+            }
+            MenuCommand::HideFromShares => {
+                self.handle(EditorAction::SetHideFromShares(!self.hide_from_shares));
             }
             MenuCommand::Focus => self.request_focus(),
             other => self.player.menu_command(ctx, other),
@@ -1207,11 +1234,11 @@ impl eframe::App for TeleprompterApp {
             autosave: self.autosave,
             visible: self.prompter_visible,
             share: editor::ShareView {
-                safety: self.share_safety,
+                safety: self.share_safety(),
                 test_available: self.share_tester.available(),
                 test_running: self.share_test.is_some(),
             },
-            share_badge: self.share_safety.needs_badge(),
+            share_badge: self.share_safety().badge(),
             pending: self.pending.as_ref(),
             recent: self.state.recent.paths(),
             topics: &topics,
@@ -1231,15 +1258,18 @@ impl eframe::App for TeleprompterApp {
             self.handle_prompter(event);
         }
 
-        self.exclusion.ensure(&ctx, egui::ViewportId::ROOT);
+        let hide = self.hide_from_shares;
+        self.exclusion.ensure(&ctx, egui::ViewportId::ROOT, hide);
         let popups = self.player.popups();
         if popups.script {
-            self.exclusion.ensure(&ctx, player::script_viewport_id());
+            self.exclusion
+                .ensure(&ctx, player::script_viewport_id(), hide);
         } else {
             self.exclusion.forget(player::script_viewport_id());
         }
         if popups.settings {
-            self.exclusion.ensure(&ctx, player::settings_viewport_id());
+            self.exclusion
+                .ensure(&ctx, player::settings_viewport_id(), hide);
         } else {
             self.exclusion.forget(player::settings_viewport_id());
         }

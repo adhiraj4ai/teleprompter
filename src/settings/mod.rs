@@ -35,6 +35,8 @@ pub struct Settings {
     pub target_seconds: Option<u32>,
     /// Save the Script by itself a moment after typing stops.
     pub autosave: bool,
+    /// Keep the app's windows out of screen shares and recordings.
+    pub hide_from_shares: bool,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -52,6 +54,7 @@ impl Default for Settings {
             resume_on_focus: true,
             target_seconds: None,
             autosave: true,
+            hide_from_shares: true,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
             clicker: clicker::Clicker::default(),

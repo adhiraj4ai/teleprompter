@@ -47,6 +47,8 @@ pub enum EditorAction {
     ReloadFromDisk,
     /// Save the Script by itself a moment after typing stops.
     SetAutosave(bool),
+    /// Keep the windows out of screen shares, or let them show.
+    SetHideFromShares(bool),
     /// Bring back the untitled Script kept from last time.
     RestoreRecovery,
     /// Throw away the untitled Script kept from last time.
@@ -430,6 +432,7 @@ pub fn main_menu(
     under_camera: bool,
     actions: &mut Vec<EditorAction>,
 ) {
+    let hide_from_shares = share.safety != ShareSafety::Off;
     let mut add = |ui: &mut egui::Ui, row: MenuItem<'_>, action: EditorAction| {
         if menu::item(ui, row).clicked() {
             actions.push(action);
@@ -469,6 +472,11 @@ pub fn main_menu(
         EditorAction::ToggleUnderCamera,
     );
     menu::separator(ui);
+    add(
+        ui,
+        MenuItem::new("Hide from Screen Sharing").checked(hide_from_shares),
+        EditorAction::SetHideFromShares(!hide_from_shares),
+    );
     add(
         ui,
         MenuItem::new("Screen-Share Tips"),

@@ -52,7 +52,7 @@ pub struct PlayerView<'a, Next> {
     /// False while hidden by its hotkey: nothing is drawn and the mouse passes through.
     pub visible: bool,
     pub share: ShareView,
-    pub share_badge: bool,
+    pub share_badge: Option<&'static str>,
     pub pending: Option<&'a PendingChoice<Next>>,
     /// Recently opened Scripts, newest first.
     pub recent: &'a [PathBuf],
