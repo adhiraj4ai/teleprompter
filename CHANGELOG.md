@@ -2,6 +2,18 @@
 
 Versions are by month: `2026.12.0` is the December 2026 release.
 
+## 2026.12.1 (December 2026)
+
+### Mac
+- The main window has Mac-style red, yellow and green buttons at the top left (quit,
+  minimise, full screen), matching the Script and Settings windows.
+
+### Screen sharing
+- **Hide from screen sharing** can now be turned off, in Settings › Screen sharing, the
+  ☰ menu or View in the menu bar, to show the Prompter to your audience on purpose. It's
+  on by default and applies at once. While it's off, a "Visible in shares" badge stays on
+  the Prompter.
+
 ## 2026.12.0 (December 2026)
 
 The first release.

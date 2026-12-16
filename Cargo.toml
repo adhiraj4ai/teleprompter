@@ -1,6 +1,6 @@
 [package]
 name = "teleprompter"
-version = "2026.12.0"
+version = "2026.12.1"
 edition = "2024"
 description = "A teleprompter that stays out of your screen share."
 license-file = "LICENSE"
