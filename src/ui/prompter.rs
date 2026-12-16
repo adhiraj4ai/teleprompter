@@ -13,7 +13,7 @@ use super::theme;
 
 /// The Reading line sits this far down the Prompter.
 const READING_LINE_FRACTION: f32 = 0.4;
-const MARGIN: f32 = 32.0;
+pub(super) const MARGIN: f32 = 32.0;
 /// Room left at the top for the title bar, so the share badge sits under it.
 const TOP_INSET: f32 = 40.0;
 
@@ -180,7 +180,7 @@ fn paint_share_badge(painter: &egui::Painter, rect: egui::Rect) {
     painter.galley(at, galley, egui::Color32::PLACEHOLDER);
 }
 
-fn script_shapes(
+pub(super) fn script_shapes(
     shapes: &mut Vec<egui::Shape>,
     layout: &ScriptLayout,
     rect: egui::Rect,

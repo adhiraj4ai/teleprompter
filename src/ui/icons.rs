@@ -29,6 +29,8 @@ pub enum Icon {
     OpenFile,
     Save,
     Recent,
+    /// See the Script rendered: an eye.
+    Preview,
 }
 
 /// Draws `icon` centred in `rect`.
@@ -176,6 +178,24 @@ pub fn paint(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                 thin,
             ));
         }
+        Icon::Preview => {
+            let thin = Stroke::new(stroke.width * 0.9, color);
+            let (w, h) = (s * 0.34, s * 0.2);
+            let steps = 12;
+            let lid = |sign: f32| -> Vec<Pos2> {
+                (0..=steps)
+                    .map(|i| {
+                        let t = i as f32 / steps as f32;
+                        let x = -w + 2.0 * w * t;
+                        let y = sign * h * (1.0 - (x / w).powi(2));
+                        c + vec2(x, y)
+                    })
+                    .collect()
+            };
+            painter.add(Shape::line(lid(-1.0), thin));
+            painter.add(Shape::line(lid(1.0), thin));
+            painter.circle_filled(c, s * 0.09, color);
+        }
         Icon::Recent => {
             let thin = Stroke::new(stroke.width * 0.9, color);
             painter.circle_stroke(c, s * 0.28, thin);
@@ -258,7 +278,7 @@ fn gear(painter: &Painter, c: Pos2, s: f32, color: Color32, stroke: Stroke) {
 }
 
 /// Every icon, for tests and previews.
-pub const ALL: [Icon; 20] = [
+pub const ALL: [Icon; 21] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipToStart,
@@ -279,6 +299,7 @@ pub const ALL: [Icon; 20] = [
     Icon::OpenFile,
     Icon::Save,
     Icon::Recent,
+    Icon::Preview,
 ];
 
 #[cfg(test)]

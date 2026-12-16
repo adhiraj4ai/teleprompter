@@ -47,7 +47,7 @@ fn split_span(span: Span) -> Vec<Span> {
 }
 
 /// Returns (text before, the cue with brackets, text after) for the first Cue in `text`.
-fn find_cue(text: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn find_cue(text: &str) -> Option<(&str, &str, &str)> {
     let mut search_from = 0;
     while let Some(open_rel) = text[search_from..].find('[') {
         let open = search_from + open_rel;

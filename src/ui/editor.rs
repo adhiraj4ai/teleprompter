@@ -9,8 +9,12 @@ use crate::platform::{SHARE_TIP, ShareSafety};
 use crate::reading::{Jump, SpeedLevel};
 
 use super::icons::Icon;
+use super::layout::{ScriptLayout, TextStyle};
 use super::widgets::IconButton;
-use crate::script::{ScriptDocument, ScriptStats, stats};
+use super::{fonts, prompter, theme};
+use crate::script::{
+    ScriptDocument, ScriptFormat, ScriptStats, SourceRun, SourceStyle, highlight_markdown, stats,
+};
 use crate::settings::{Appearance, MouseActions};
 
 /// What the presenter asked for this frame.
@@ -131,19 +135,180 @@ pub fn script_popup(
                  The time is at the current Scroll speed.",
             );
         });
+    let markdown = document.format() == ScriptFormat::Markdown;
+    let preview_id = ui.scope_id().with("script-preview");
+    let mut preview = markdown && ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
+    if preview {
+        markdown_preview(ui, document.blocks());
+    } else {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                    let mut job = if markdown {
+                        markdown_job(ui, text.as_str())
+                    } else {
+                        plain_job(text.as_str())
+                    };
+                    job.wrap.max_width = wrap;
+                    ui.fonts_mut(|fonts| fonts.layout_job(job))
+                };
+                let edit = egui::TextEdit::multiline(buffer)
+                    .hint_text(
+                        "Type or paste your Script here. ## headings start Topics; [PAUSE] is a Cue.",
+                    )
+                    .desired_width(f32::INFINITY)
+                    .lock_focus(true)
+                    .layouter(&mut layouter);
+                if ui.add_sized(ui.available_size(), edit).changed() {
+                    actions.push(EditorAction::TextChanged);
+                }
+            });
+    }
+    if markdown {
+        // Floating Edit/Preview switch in the editor's top-right corner.
+        let corner = ui.min_rect().right_top() + egui::vec2(-8.0, 8.0);
+        egui::Area::new(preview_id.with("switch"))
+            .fixed_pos(corner)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                let tip = if preview {
+                    "Back to editing (⌘⇧P)"
+                } else {
+                    "Preview the rendered Script (⌘⇧P)"
+                };
+                let button = IconButton::new(Icon::Preview, tip)
+                    .label(if preview { "Edit" } else { "Preview" })
+                    .selected(preview);
+                if ui.add(button).clicked() {
+                    preview = !preview;
+                }
+            });
+        let shortcut = egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::P,
+        );
+        if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            preview = !preview;
+        }
+        ui.data_mut(|d| d.insert_temp(preview_id, preview));
+    }
+}
+
+/// Body text size in the Script editor.
+const EDITOR_FONT: f32 = 15.0;
+
+/// A plain-text Script: one even style, nothing interpreted.
+fn plain_job(text: &str) -> egui::text::LayoutJob {
+    egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(
+            egui::FontId::new(EDITOR_FONT, fonts::family(false, false)),
+            egui::Color32::from_gray(225),
+        ),
+    )
+}
+
+/// A Markdown Script, styled as it's typed. The parse is cached by the text's hash, so
+/// redrawing without edits doesn't parse again.
+fn markdown_job(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let hash = egui::util::hash(text);
+    let id = egui::Id::unique("script-highlight-cache");
+    let runs = ui.data_mut(
+        |d| match d.get_temp::<(u64, std::sync::Arc<Vec<SourceRun>>)>(id) {
+            Some((cached, runs)) if cached == hash => runs,
+            _ => {
+                let runs = std::sync::Arc::new(highlight_markdown(text));
+                d.insert_temp(id, (hash, runs.clone()));
+                runs
+            }
+        },
+    );
+    let mut job = egui::text::LayoutJob::default();
+    for run in runs.iter() {
+        job.append(&text[run.range.clone()], 0.0, source_format(run.style));
+    }
+    if runs.is_empty() {
+        job.append(text, 0.0, source_format(SourceStyle::default()));
+    }
+    job
+}
+
+/// How one kind of Markdown source text looks in the editor.
+pub fn source_format(style: SourceStyle) -> egui::TextFormat {
+    let size = match style.heading {
+        1 => EDITOR_FONT * 1.6,
+        2 => EDITOR_FONT * 1.35,
+        3 => EDITOR_FONT * 1.15,
+        _ => EDITOR_FONT,
+    };
+    let bold = style.strong || style.heading > 0;
+    let family = if style.code && style.heading == 0 {
+        egui::FontFamily::Monospace
+    } else {
+        fonts::family(bold, style.emphasis)
+    };
+    let size = if style.code { size * 0.92 } else { size };
+    let mut color = if style.heading > 0 {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_gray(225)
+    };
+    if style.quote {
+        color = egui::Color32::from_gray(170);
+    }
+    if style.link {
+        color = theme::ACCENT;
+    }
+    if style.list_marker {
+        color = theme::ACCENT;
+    }
+    if style.cue {
+        color = theme::CUE;
+    }
+    if style.syntax {
+        color = egui::Color32::from_white_alpha(70);
+    }
+    let mut format = egui::TextFormat::simple(egui::FontId::new(size, family), color);
+    if style.code && !style.syntax {
+        format.background = egui::Color32::from_white_alpha(16);
+    }
+    if style.strikethrough && !style.syntax {
+        format.strikethrough = egui::Stroke::new(1.0, color);
+    }
+    if style.link && !style.syntax {
+        format.underline = egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.6));
+    }
+    format
+}
+
+/// The Script as the Prompter will show it, without the markup, using the Prompter's
+/// own layout at a comfortable reading size.
+fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block]) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let edit = egui::TextEdit::multiline(buffer)
-                .hint_text(
-                    "Type or paste your Script here. ## headings start Topics; [PAUSE] is a Cue.",
-                )
-                .font(egui::TextStyle::Monospace)
-                .desired_width(f32::INFINITY)
-                .lock_focus(true);
-            if ui.add_sized(ui.available_size(), edit).changed() {
-                actions.push(EditorAction::TextChanged);
-            }
+            let style = TextStyle {
+                font_size: 20.0,
+                color: egui::Color32::WHITE,
+                cue_color: theme::CUE,
+                link_color: theme::ACCENT,
+            };
+            let width = ui.available_width() - 2.0 * prompter::MARGIN;
+            let layout = ScriptLayout::build(ui.ctx(), blocks, style, width);
+            let height = layout
+                .items
+                .last()
+                .map_or(0.0, |last| last.top + last.height)
+                + 24.0;
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), height),
+                egui::Sense::hover(),
+            );
+            let mut shapes = Vec::new();
+            prompter::script_shapes(&mut shapes, &layout, rect, rect.top(), style.font_size);
+            ui.painter().extend(shapes);
         });
 }
 
