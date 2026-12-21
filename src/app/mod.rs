@@ -30,7 +30,7 @@ use crate::ui::native_menu::{MenuState, NativeMenu};
 use crate::ui::player::{self, Player, PlayerView};
 use crate::ui::prompter::PrompterEvent;
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
-use crate::voice::VoiceService;
+use crate::voice::{ModelDownloads, VoiceService};
 use voice::VoiceControl;
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
@@ -165,6 +165,9 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
             };
             let voice_ctx = cc.egui_ctx.clone();
             let voice = crate::voice::listen::voice_service(move || voice_ctx.request_repaint());
+            let downloads_ctx = cc.egui_ctx.clone();
+            let downloads =
+                crate::voice::listen::model_downloads(move || downloads_ctx.request_repaint());
             let ctx = cc.egui_ctx.clone();
             let (hotkeys, hotkey_error): (Box<dyn HotkeyService>, _) =
                 match GlobalHotkeys::new(move || ctx.request_repaint()) {
@@ -178,6 +181,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 share_safety: Os::current().share_safety(),
                 share_tester: crate::platform::share_tester(),
                 voice,
+                downloads,
             });
             if font_report.unavailable.contains(&app.appearance.font) {
                 app.report_error(format!(
@@ -214,6 +218,8 @@ pub struct Services {
     pub share_tester: Box<dyn ShareTester>,
     /// Listens to the presenter for Voice follow.
     pub voice: Box<dyn VoiceService>,
+    /// Fetches the speech models Voice follow recognises with.
+    pub downloads: Box<dyn ModelDownloads>,
 }
 
 /// What to do once unsaved changes have been dealt with.
@@ -308,6 +314,7 @@ impl TeleprompterApp {
             share_safety,
             share_tester,
             voice,
+            downloads,
         } = services;
         let mut notices = Notices::default();
         let settings = take_notice(store.load_settings(), &mut notices);
@@ -364,7 +371,7 @@ impl TeleprompterApp {
             autosave: launch.autosave,
             autosave_timer: Debounce::default(),
             hide_from_shares: launch.hide_from_shares,
-            voice: VoiceControl::new(voice, launch.voice_model),
+            voice: VoiceControl::new(voice, downloads, launch.voice_model),
         }
     }
 
@@ -682,6 +689,11 @@ impl TeleprompterApp {
             EditorAction::ChooseVoiceModel => {
                 self.choose_voice_model();
             }
+            EditorAction::SelectVoiceModel(model) => {
+                self.voice
+                    .select(model, &mut self.reading, &mut self.notices);
+            }
+            EditorAction::CancelModelDownload => self.voice.cancel_download(&mut self.notices),
             EditorAction::RestoreRecovery => {
                 if let Some(PendingChoice::RecoverUntitled { text }) = self.pending.take() {
                     self.replace_document(ScriptDocument::new_untitled());
@@ -1062,16 +1074,13 @@ impl TeleprompterApp {
         self.voice.is_on()
     }
 
-    /// Turns Voice follow on or off, first asking for a speech model if none is chosen.
+    /// Turns Voice follow on or off. With no speech model yet, the default one is
+    /// downloaded first.
     fn set_voice_follow(&mut self, on: bool) {
-        let needs_model = self.voice.set_on(on, &mut self.reading, &mut self.notices);
-        if needs_model && self.choose_voice_model() {
-            self.voice
-                .set_on(true, &mut self.reading, &mut self.notices);
-        }
+        self.voice.set_on(on, &mut self.reading, &mut self.notices);
     }
 
-    /// Asks for the Whisper model file. True when one was chosen.
+    /// Asks for the presenter's own Whisper model file. True when one was chosen.
     fn choose_voice_model(&mut self) -> bool {
         match self.dialogs.pick_voice_model() {
             Some(path) => {
@@ -1204,6 +1213,7 @@ impl TeleprompterApp {
         }
         let state = MenuState {
             topics: self.player.topics_shown(),
+            presenting: self.player.presenting(),
             preview: editor::preview_shown(ctx),
             preview_available: self.document.format() == crate::script::ScriptFormat::Markdown,
             mirror: self.appearance.mirror,

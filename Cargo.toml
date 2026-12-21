@@ -31,7 +31,7 @@ info-plist-path = "assets/macos/Info.plist"
 default = ["voice"]
 # Voice follow: listens on the microphone and recognises speech on this computer with
 # whisper.cpp. Builds whisper.cpp from source, so it needs CMake and a C++ compiler.
-voice = ["dep:cpal", "dep:whisper-rs"]
+voice = ["dep:cpal", "dep:whisper-rs", "dep:ureq", "dep:rustls"]
 
 [dependencies]
 cpal = { version = "0.18", optional = true }
@@ -48,6 +48,10 @@ serde_json = "1.0.157"
 thiserror = "2"
 toml = "0.9"
 whisper-rs = { version = "0.16", optional = true }
+# Downloads the speech model. TLS is rustls with the ring provider, which needs no extra
+# build tools (ureq's own "rustls" feature picks aws-lc, which does).
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 resvg = "0.51.0"

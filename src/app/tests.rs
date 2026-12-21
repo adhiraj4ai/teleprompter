@@ -123,6 +123,7 @@ fn app_with_hotkeys(
         share_safety: ShareSafety::Hidden,
         share_tester: Box::new(crate::platform::NoShareTest),
         voice: Box::new(crate::voice::NoVoice),
+        downloads: Box::new(crate::voice::NoDownloads),
     })
 }
 
@@ -942,6 +943,7 @@ fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> Tel
         share_safety: safety,
         share_tester: Box::new(tester),
         voice: Box::new(crate::voice::NoVoice),
+        downloads: Box::new(crate::voice::NoDownloads),
     })
 }
 

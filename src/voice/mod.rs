@@ -8,12 +8,14 @@
 
 mod follow;
 pub mod listen;
+pub mod models;
 mod script_words;
 mod service;
 mod tracker;
 pub mod words;
 
 pub use follow::VoiceFollow;
+pub use models::{DownloadEvent, ModelDownloads, NoDownloads, SpeechModel};
 pub use script_words::{ScriptWord, ScriptWords};
 pub use service::{NoVoice, VoiceError, VoiceEvent, VoiceService};
 pub use tracker::Tracker;

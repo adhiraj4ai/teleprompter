@@ -1,21 +1,36 @@
-//! Voice follow in the app: switching it on and off, and steering the Reading with what
-//! the listener hears.
+//! Voice follow in the app: switching it on and off, getting a speech model, and steering
+//! the Reading with what the listener hears.
 
 use std::path::{Path, PathBuf};
 
 use crate::reading::{Phase, Reading};
 use crate::ui::notices::Notices;
-use crate::ui::voice::VoiceView;
-use crate::voice::{ScriptWords, VoiceError, VoiceEvent, VoiceFollow, VoiceService};
+use crate::ui::voice::{DownloadView, VoiceView};
+use crate::voice::{
+    DownloadEvent, ModelDownloads, ScriptWords, SpeechModel, VoiceError, VoiceEvent, VoiceFollow,
+    VoiceService,
+};
 
 const LISTENING_NOTICE: &str =
     "Voice follow is listening. Press Play and read aloud: the Script keeps up with you.";
+const DOWNLOADING_NOTICE: &str = "Downloading the speech model";
+
+/// A model being downloaded.
+struct Fetching {
+    model: SpeechModel,
+    done: u64,
+    total: Option<u64>,
+    /// Turn Voice follow on once it arrives.
+    then_on: bool,
+}
 
 /// Owns the listener and follows the presenter's place in the Script.
 pub struct VoiceControl {
     service: Box<dyn VoiceService>,
+    downloads: Box<dyn ModelDownloads>,
     follow: VoiceFollow,
     model: Option<PathBuf>,
+    fetching: Option<Fetching>,
     /// The presenter turned Voice follow on.
     on: bool,
     /// The listener reported it's ready.
@@ -26,11 +41,17 @@ pub struct VoiceControl {
 }
 
 impl VoiceControl {
-    pub fn new(service: Box<dyn VoiceService>, model: Option<PathBuf>) -> Self {
+    pub fn new(
+        service: Box<dyn VoiceService>,
+        downloads: Box<dyn ModelDownloads>,
+        model: Option<PathBuf>,
+    ) -> Self {
         Self {
             service,
+            downloads,
             follow: VoiceFollow::default(),
             model,
+            fetching: None,
             on: false,
             listening: false,
             steered_to: None,
@@ -48,9 +69,17 @@ impl VoiceControl {
     pub fn view(&self) -> VoiceView<'_> {
         VoiceView {
             available: self.service.available(),
-            on: self.on,
+            on: self.on || self.fetching.as_ref().is_some_and(|f| f.then_on),
             listening: self.listening,
             model: self.model.as_deref(),
+            selected: self.model.as_deref().and_then(SpeechModel::from_path),
+            download: self.fetching.as_ref().map(|f| DownloadView {
+                model: f.model,
+                fraction: f
+                    .total
+                    .filter(|total| *total > 0)
+                    .map(|total| (f.done as f32 / total as f32).clamp(0.0, 1.0)),
+            }),
         }
     }
 
@@ -63,22 +92,120 @@ impl VoiceControl {
         }
     }
 
-    /// Turns Voice follow on or off. Turning it on without a model, or when listening
-    /// can't start, leaves it off and says why. Returns true when a model is needed.
-    pub fn set_on(&mut self, on: bool, reading: &mut Reading, notices: &mut Notices) -> bool {
-        if on == self.on {
-            return false;
+    /// Uses `model`, downloading it first if it isn't on this computer yet.
+    pub fn select(&mut self, model: SpeechModel, reading: &mut Reading, notices: &mut Notices) {
+        match self.downloads.file(model) {
+            Some(file) if file.is_file() => self.set_model(file, reading, notices),
+            _ => self.fetch(model, self.on, notices),
         }
+    }
+
+    /// Stops a download in progress.
+    pub fn cancel_download(&mut self, notices: &mut Notices) {
+        if self.fetching.take().is_some() {
+            self.downloads.cancel();
+            notices.dismiss_matching(DOWNLOADING_NOTICE);
+        }
+    }
+
+    /// Turns Voice follow on or off. Turning it on without a model downloads the default
+    /// one and starts listening when it arrives. When listening can't start it stays off
+    /// and says why.
+    pub fn set_on(&mut self, on: bool, reading: &mut Reading, notices: &mut Notices) {
         if !on {
-            self.turn_off(reading);
-            notices.dismiss_matching(LISTENING_NOTICE);
-            return false;
+            // A download carries on, so the model is ready next time.
+            if let Some(fetching) = &mut self.fetching {
+                fetching.then_on = false;
+            }
+            if self.on {
+                self.turn_off(reading);
+                notices.dismiss_matching(LISTENING_NOTICE);
+            }
+            return;
         }
-        if self.service.available() && self.model.is_none() {
-            return true;
+        if self.on {
+            return;
         }
-        self.turn_on(reading, notices);
-        false
+        if let Some(fetching) = &mut self.fetching {
+            fetching.then_on = true;
+            return;
+        }
+        if !self.service.available() {
+            return self.turn_on(reading, notices);
+        }
+        match self.model.as_deref() {
+            Some(model) if model.is_file() => self.turn_on(reading, notices),
+            // One of ours that has gone missing: get it again.
+            Some(model) => match SpeechModel::from_path(model) {
+                Some(known) => self.fetch(known, true, notices),
+                None => self.turn_on(reading, notices),
+            },
+            None => self.fetch(SpeechModel::DEFAULT, true, notices),
+        }
+    }
+
+    fn fetch(&mut self, model: SpeechModel, then_on: bool, notices: &mut Notices) {
+        if !self.downloads.available() {
+            notices.error(
+                "This build can't download speech models. Choose a Whisper model file under \
+                 Settings › Reading.",
+            );
+            return;
+        }
+        self.downloads.start(model);
+        self.fetching = Some(Fetching {
+            model,
+            done: 0,
+            total: None,
+            then_on,
+        });
+        notices.dismiss_matching(DOWNLOADING_NOTICE);
+        notices.info(format!(
+            "{DOWNLOADING_NOTICE} ({} MB). {}",
+            model.megabytes(),
+            if then_on {
+                "Voice follow starts when it's ready."
+            } else {
+                "Progress is shown in Settings › Reading."
+            }
+        ));
+    }
+
+    fn download_event(
+        &mut self,
+        event: DownloadEvent,
+        reading: &mut Reading,
+        notices: &mut Notices,
+    ) {
+        match event {
+            DownloadEvent::Progress { done, total, .. } => {
+                if let Some(fetching) = &mut self.fetching {
+                    fetching.done = done;
+                    fetching.total = total;
+                }
+            }
+            DownloadEvent::Done(model, path) => {
+                let then_on = self.fetching.take().is_some_and(|f| f.then_on);
+                notices.dismiss_matching(DOWNLOADING_NOTICE);
+                notices.info(format!(
+                    "The {} speech model is ready.",
+                    model.label().to_lowercase()
+                ));
+                self.set_model(path, reading, notices);
+                if then_on && !self.on {
+                    self.turn_on(reading, notices);
+                }
+            }
+            DownloadEvent::Failed(model, reason) => {
+                self.fetching = None;
+                notices.dismiss_matching(DOWNLOADING_NOTICE);
+                notices.error(format!(
+                    "The {} speech model couldn't be downloaded: {reason}. Check your connection \
+                     and try again.",
+                    model.label().to_lowercase()
+                ));
+            }
+        }
     }
 
     fn turn_on(&mut self, reading: &mut Reading, notices: &mut Notices) {
@@ -115,6 +242,9 @@ impl VoiceControl {
         end_offset: f32,
         notices: &mut Notices,
     ) {
+        for event in self.downloads.poll() {
+            self.download_event(event, reading, notices);
+        }
         if !self.on {
             return;
         }
@@ -208,6 +338,35 @@ mod tests {
         }
     }
 
+    /// What a [`FakeDownloads`] was asked, and what it will report.
+    #[derive(Default)]
+    struct Fetches {
+        started: Vec<SpeechModel>,
+        cancelled: usize,
+        pending: Vec<DownloadEvent>,
+        offline: bool,
+    }
+
+    struct FakeDownloads(Rc<RefCell<Fetches>>, PathBuf);
+
+    impl ModelDownloads for FakeDownloads {
+        fn available(&self) -> bool {
+            !self.0.borrow().offline
+        }
+        fn file(&self, model: SpeechModel) -> Option<PathBuf> {
+            Some(self.1.join(model.file_name()))
+        }
+        fn start(&mut self, model: SpeechModel) {
+            self.0.borrow_mut().started.push(model);
+        }
+        fn cancel(&mut self) {
+            self.0.borrow_mut().cancelled += 1;
+        }
+        fn poll(&mut self) -> Vec<DownloadEvent> {
+            std::mem::take(&mut self.0.borrow_mut().pending)
+        }
+    }
+
     const END: f32 = 1_000.0;
 
     fn words() -> ScriptWords {
@@ -223,19 +382,37 @@ mod tests {
     }
 
     fn setup(model: Option<&str>) -> (VoiceControl, Rc<RefCell<Script>>, Reading, Notices) {
+        let (control, script, _, reading, notices) = setup_with_downloads(model);
+        (control, script, reading, notices)
+    }
+
+    fn setup_with_downloads(
+        model: Option<&str>,
+    ) -> (
+        VoiceControl,
+        Rc<RefCell<Script>>,
+        Rc<RefCell<Fetches>>,
+        Reading,
+        Notices,
+    ) {
         let script = Rc::new(RefCell::new(Script::default()));
+        let fetches = Rc::new(RefCell::new(Fetches::default()));
         let control = VoiceControl::new(
             Box::new(FakeVoice(script.clone())),
+            Box::new(FakeDownloads(
+                fetches.clone(),
+                std::env::temp_dir().join("tp-no-such-models"),
+            )),
             model.map(PathBuf::from),
         );
         let reading = Reading::new(SpeedLevel::DEFAULT, false);
-        (control, script, reading, Notices::default())
+        (control, script, fetches, reading, Notices::default())
     }
 
     /// On, listening and playing, with the layout's words taken in.
     fn following() -> (VoiceControl, Rc<RefCell<Script>>, Reading, Notices) {
         let (mut control, script, mut reading, mut notices) = setup(Some("/m/base.bin"));
-        assert!(!control.set_on(true, &mut reading, &mut notices));
+        control.set_on(true, &mut reading, &mut notices);
         script.borrow_mut().pending.push(VoiceEvent::Listening);
         reading.play();
         control.frame(&mut reading, Some(words()), END, &mut notices);
@@ -252,15 +429,144 @@ mod tests {
         assert!(script.borrow().hint.starts_with("good evening"));
     }
 
+    fn arrives(fetches: &Rc<RefCell<Fetches>>, model: SpeechModel) -> PathBuf {
+        let path = std::env::temp_dir()
+            .join("tp-no-such-models")
+            .join(model.file_name());
+        fetches
+            .borrow_mut()
+            .pending
+            .push(DownloadEvent::Done(model, path.clone()));
+        path
+    }
+
     #[test]
-    fn turning_on_without_a_model_asks_for_one() {
-        let (mut control, script, mut reading, mut notices) = setup(None);
-        assert!(control.set_on(true, &mut reading, &mut notices));
-        assert!(!control.is_on());
+    fn turning_on_without_a_model_downloads_the_default_and_then_listens() {
+        let (mut control, script, fetches, mut reading, mut notices) = setup_with_downloads(None);
+        control.set_on(true, &mut reading, &mut notices);
+        assert_eq!(fetches.borrow().started, [SpeechModel::DEFAULT]);
+        assert!(!control.is_on(), "not listening until the model is here");
+        assert!(control.view().on, "but the switch shows it's wanted");
+        assert!(control.view().download.is_some());
         assert!(script.borrow().started.is_empty());
-        control.set_model(PathBuf::from("/m/tiny.bin"), &mut reading, &mut notices);
-        assert!(!control.set_on(true, &mut reading, &mut notices));
-        assert_eq!(script.borrow().started, [PathBuf::from("/m/tiny.bin")]);
+
+        fetches.borrow_mut().pending.push(DownloadEvent::Progress {
+            model: SpeechModel::DEFAULT,
+            done: 50,
+            total: Some(100),
+        });
+        control.frame(&mut reading, None, END, &mut notices);
+        assert_eq!(control.view().download.and_then(|d| d.fraction), Some(0.5));
+
+        let path = arrives(&fetches, SpeechModel::DEFAULT);
+        control.frame(&mut reading, None, END, &mut notices);
+        assert!(control.is_on());
+        assert_eq!(control.view().download, None);
+        assert_eq!(control.model(), Some(path.as_path()));
+        assert_eq!(script.borrow().started, [path]);
+    }
+
+    #[test]
+    fn a_failed_download_leaves_voice_follow_off_with_a_notice() {
+        let (mut control, _, fetches, mut reading, mut notices) = setup_with_downloads(None);
+        control.set_on(true, &mut reading, &mut notices);
+        fetches.borrow_mut().pending.push(DownloadEvent::Failed(
+            SpeechModel::DEFAULT,
+            "the connection was lost".into(),
+        ));
+        control.frame(&mut reading, None, END, &mut notices);
+        assert!(!control.is_on());
+        assert!(!control.view().on);
+        assert_eq!(control.model(), None);
+        let last = notices.items().last().expect("a notice").text.clone();
+        assert!(last.contains("couldn't be downloaded"), "{last}");
+        assert!(last.contains("the connection was lost"), "{last}");
+    }
+
+    #[test]
+    fn turning_off_during_a_download_keeps_it_but_does_not_start_listening() {
+        let (mut control, script, fetches, mut reading, mut notices) = setup_with_downloads(None);
+        control.set_on(true, &mut reading, &mut notices);
+        control.set_on(false, &mut reading, &mut notices);
+        assert!(!control.view().on);
+        arrives(&fetches, SpeechModel::DEFAULT);
+        control.frame(&mut reading, None, END, &mut notices);
+        assert!(!control.is_on());
+        assert!(control.model().is_some(), "ready for next time");
+        assert!(script.borrow().started.is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_download_stops_it() {
+        let (mut control, _, fetches, mut reading, mut notices) = setup_with_downloads(None);
+        control.set_on(true, &mut reading, &mut notices);
+        control.cancel_download(&mut notices);
+        assert_eq!(fetches.borrow().cancelled, 1);
+        assert_eq!(control.view().download, None);
+        assert!(!control.view().on);
+    }
+
+    #[test]
+    fn choosing_a_model_that_is_not_here_downloads_it_and_switches_to_it() {
+        let (mut control, script, fetches, mut reading, mut notices) =
+            setup_with_downloads(Some("/m/custom.bin"));
+        control.set_on(true, &mut reading, &mut notices);
+        assert_eq!(script.borrow().started, [PathBuf::from("/m/custom.bin")]);
+        control.select(SpeechModel::Small, &mut reading, &mut notices);
+        assert_eq!(fetches.borrow().started, [SpeechModel::Small]);
+        assert!(
+            control.is_on(),
+            "keeps listening with the old model meanwhile"
+        );
+        let path = arrives(&fetches, SpeechModel::Small);
+        control.frame(&mut reading, None, END, &mut notices);
+        assert_eq!(control.view().selected, Some(SpeechModel::Small));
+        assert_eq!(script.borrow().started.last(), Some(&path));
+        assert!(control.is_on());
+    }
+
+    #[test]
+    fn choosing_a_model_already_on_disk_uses_it_without_downloading() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let script = Rc::new(RefCell::new(Script::default()));
+        let fetches = Rc::new(RefCell::new(Fetches::default()));
+        let mut control = VoiceControl::new(
+            Box::new(FakeVoice(script)),
+            Box::new(FakeDownloads(fetches.clone(), dir.path().to_owned())),
+            None,
+        );
+        let file = dir.path().join(SpeechModel::Tiny.file_name());
+        std::fs::write(&file, b"model").expect("write");
+        let mut reading = Reading::new(SpeedLevel::DEFAULT, false);
+        let mut notices = Notices::default();
+        control.select(SpeechModel::Tiny, &mut reading, &mut notices);
+        assert!(fetches.borrow().started.is_empty());
+        assert_eq!(control.model(), Some(file.as_path()));
+    }
+
+    #[test]
+    fn a_downloaded_model_that_went_missing_is_downloaded_again() {
+        let (mut control, _, fetches, mut reading, mut notices) =
+            setup_with_downloads(Some("/gone/ggml-base.en.bin"));
+        control.set_on(true, &mut reading, &mut notices);
+        assert_eq!(fetches.borrow().started, [SpeechModel::Base]);
+    }
+
+    #[test]
+    fn without_a_network_the_presenter_is_pointed_to_choosing_a_file() {
+        let (mut control, _, fetches, mut reading, mut notices) = setup_with_downloads(None);
+        fetches.borrow_mut().offline = true;
+        control.set_on(true, &mut reading, &mut notices);
+        assert!(fetches.borrow().started.is_empty());
+        assert!(!control.view().on);
+        assert!(
+            notices
+                .items()
+                .last()
+                .expect("notice")
+                .text
+                .contains("Choose a Whisper model file")
+        );
     }
 
     #[test]

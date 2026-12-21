@@ -53,6 +53,10 @@ pub enum EditorAction {
     SetVoiceFollow(bool),
     /// Pick the Whisper model file Voice follow uses.
     ChooseVoiceModel,
+    /// Use one of the offered speech models, downloading it if it isn't here yet.
+    SelectVoiceModel(crate::voice::SpeechModel),
+    /// Stop downloading a speech model.
+    CancelModelDownload,
     /// Bring back the untitled Script kept from last time.
     RestoreRecovery,
     /// Throw away the untitled Script kept from last time.

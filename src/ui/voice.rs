@@ -6,9 +6,7 @@ use eframe::egui;
 
 use super::editor::EditorAction;
 use super::widgets::{PillToggle, Switch};
-
-/// Where Whisper models can be downloaded from.
-const MODELS_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/tree/main";
+use crate::voice::SpeechModel;
 
 /// What the window shows about Voice follow.
 #[derive(Debug, Clone, Copy)]
@@ -21,12 +19,27 @@ pub struct VoiceView<'a> {
     pub listening: bool,
     /// The Whisper model file in use, once chosen.
     pub model: Option<&'a Path>,
+    /// The model in use, when it's one the app offers (not the presenter's own file).
+    pub selected: Option<SpeechModel>,
+    /// A model being downloaded.
+    pub download: Option<DownloadView>,
+}
+
+/// A model on its way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DownloadView {
+    pub model: SpeechModel,
+    /// How much has arrived, from 0 to 1, once the size is known.
+    pub fraction: Option<f32>,
 }
 
 impl VoiceView<'_> {
     fn status(&self) -> &'static str {
         match (self.available, self.on, self.listening) {
             (false, _, _) => "Not part of this build.",
+            (true, _, false) if self.download.is_some() => {
+                "Downloading the speech model. Voice follow starts when it's ready."
+            }
             (true, false, _) => "Off.",
             (true, true, false) => "Loading the speech model…",
             (true, true, true) => "Listening. The Script follows what you read aloud.",
@@ -65,30 +78,58 @@ pub fn settings(ui: &mut egui::Ui, view: VoiceView<'_>, actions: &mut Vec<Editor
         if switch.changed() {
             actions.push(EditorAction::SetVoiceFollow(on));
         }
-        ui.horizontal(|ui| {
-            let model = view
-                .model
-                .and_then(Path::file_name)
-                .map_or("No model chosen".into(), |name| name.to_string_lossy());
-            ui.label(format!("Speech model: {model}"));
-            if ui.button("Choose…").clicked() {
-                actions.push(EditorAction::ChooseVoiceModel);
-            }
-        });
+        model_picker(ui, view, actions);
     });
     ui.label(egui::RichText::new(view.status()).weak());
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.label(
-            egui::RichText::new(
-                "Uses a Whisper model file, such as ggml-base.en.bin (English, 142 MB) or \
-                 ggml-tiny.en.bin (faster, 75 MB), from ",
-            )
-            .weak(),
-        );
-        ui.hyperlink_to("whisper.cpp's models", MODELS_URL);
-        ui.label(egui::RichText::new(".").weak());
+    ui.label(
+        egui::RichText::new(
+            "The first time you pick a model it's downloaded once and kept on this computer.",
+        )
+        .weak(),
+    );
+}
+
+/// Choosing a speech model downloads it when it isn't here yet.
+fn model_picker(ui: &mut egui::Ui, view: VoiceView<'_>, actions: &mut Vec<EditorAction>) {
+    let current = match (view.selected, view.model) {
+        (Some(model), _) => model.description(),
+        (None, Some(path)) => path.file_name().map_or("Your file".into(), |name| {
+            name.to_string_lossy().into_owned()
+        }),
+        (None, None) => SpeechModel::DEFAULT.description(),
+    };
+    ui.horizontal(|ui| {
+        ui.label("Speech model");
+        egui::ComboBox::from_id_salt("voice-model")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for model in SpeechModel::ALL {
+                    let chosen = view.selected == Some(model);
+                    if ui.selectable_label(chosen, model.description()).clicked() && !chosen {
+                        actions.push(EditorAction::SelectVoiceModel(model));
+                    }
+                }
+                ui.separator();
+                if ui.selectable_label(false, "Use my own file…").clicked() {
+                    actions.push(EditorAction::ChooseVoiceModel);
+                }
+            });
     });
+    if let Some(download) = view.download {
+        ui.horizontal(|ui| {
+            let bar = match download.fraction {
+                Some(fraction) => egui::ProgressBar::new(fraction)
+                    .text(format!("Downloading {:.0}%", fraction * 100.0)),
+                None => egui::ProgressBar::new(0.0)
+                    .text("Downloading…")
+                    .animate(true),
+            };
+            ui.add(bar.desired_width(180.0));
+            if ui.button("Cancel").clicked() {
+                actions.push(EditorAction::CancelModelDownload);
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -102,8 +143,18 @@ mod tests {
             on: true,
             listening: false,
             model: None,
+            selected: None,
+            download: None,
         };
         assert_eq!(view.status(), "Loading the speech model…");
+        let downloading = VoiceView {
+            download: Some(DownloadView {
+                model: SpeechModel::Base,
+                fraction: Some(0.5),
+            }),
+            ..view
+        };
+        assert!(downloading.status().starts_with("Downloading"));
         let listening = VoiceView {
             listening: true,
             ..view
