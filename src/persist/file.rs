@@ -41,6 +41,40 @@ const STATE_CODEC: Codec<StateFile> = Codec {
     encode: |file| serde_json::to_string_pretty(file).map_err(|e| e.to_string()),
 };
 
+/// The app's name before it was Lectern. Settings and downloaded models made under it
+/// are moved across on first launch, so a rename doesn't lose them.
+const LEGACY_NAME: &str = "Teleprompter";
+
+/// Moves the folders the app kept under its old name to where they live now. A folder
+/// that's already in its new place, or can't be moved, is left alone.
+pub fn migrate_legacy_folders() {
+    let (Some(old), Some(new)) = (
+        directories::ProjectDirs::from("", "", LEGACY_NAME),
+        directories::ProjectDirs::from("", "", "Lectern"),
+    ) else {
+        return;
+    };
+    for (from, to) in [
+        (old.config_dir(), new.config_dir()),
+        (old.data_dir(), new.data_dir()),
+    ] {
+        move_folder(from, to);
+    }
+}
+
+/// Renames `from` to `to` when `from` exists and `to` doesn't. True when it moved.
+fn move_folder(from: &Path, to: &Path) -> bool {
+    if from == to || !from.is_dir() || to.exists() {
+        return false;
+    }
+    if let Some(parent) = to.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return false;
+    }
+    std::fs::rename(from, to).is_ok()
+}
+
 impl FileStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
@@ -48,8 +82,7 @@ impl FileStore {
 
     /// The OS's per-user config folder for this app, if the OS has one.
     pub fn in_config_dir() -> Option<Self> {
-        directories::ProjectDirs::from("", "", "Teleprompter")
-            .map(|dirs| Self::new(dirs.config_dir()))
+        directories::ProjectDirs::from("", "", "Lectern").map(|dirs| Self::new(dirs.config_dir()))
     }
 
     pub fn dir(&self) -> &Path {
@@ -169,9 +202,46 @@ mod tests {
     use super::*;
     use crate::settings::{Placement, Point, Rgb};
 
+    #[test]
+    fn a_folder_from_the_old_name_moves_to_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("Teleprompter");
+        let new = dir.path().join("Lectern");
+        std::fs::create_dir_all(old.join("models")).unwrap();
+        std::fs::write(old.join("settings.toml"), "x").unwrap();
+        assert!(move_folder(&old, &new));
+        assert!(!old.exists());
+        assert_eq!(
+            std::fs::read_to_string(new.join("settings.toml")).unwrap(),
+            "x"
+        );
+        assert!(new.join("models").is_dir());
+    }
+
+    #[test]
+    fn a_folder_already_in_place_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("Teleprompter");
+        let new = dir.path().join("Lectern");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("settings.toml"), "kept").unwrap();
+        assert!(!move_folder(&old, &new));
+        assert!(old.is_dir());
+        assert_eq!(
+            std::fs::read_to_string(new.join("settings.toml")).unwrap(),
+            "kept"
+        );
+        // Nothing to move at all.
+        assert!(!move_folder(
+            &dir.path().join("missing"),
+            &dir.path().join("elsewhere")
+        ));
+    }
+
     fn store() -> (tempfile::TempDir, FileStore) {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileStore::new(dir.path().join("Teleprompter"));
+        let store = FileStore::new(dir.path().join("Lectern"));
         (dir, store)
     }
 
@@ -306,7 +376,7 @@ mod tests {
     fn a_save_that_cannot_write_reports_the_path() {
         let dir = tempfile::tempdir().unwrap();
         // A file where the folder should be.
-        let blocker = dir.path().join("Teleprompter");
+        let blocker = dir.path().join("Lectern");
         std::fs::write(&blocker, "").unwrap();
         let store = FileStore::new(&blocker);
 

@@ -1,4 +1,4 @@
-# Teleprompter
+# Lectern
 
 A desktop teleprompter that a presenter reads from during a call while staying invisible to everyone watching the shared screen.
 

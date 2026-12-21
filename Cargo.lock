@@ -2154,6 +2154,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "lectern"
+version = "2026.12.1"
+dependencies = [
+ "block2 0.6.2",
+ "cpal",
+ "directories",
+ "eframe",
+ "egui_extras",
+ "global-hotkey",
+ "image",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-screen-capture-kit",
+ "os_info",
+ "pulldown-cmark",
+ "resvg",
+ "rfd",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "ureq",
+ "whisper-rs",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4096,36 +4126,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "teleprompter"
-version = "2026.12.1"
-dependencies = [
- "block2 0.6.2",
- "cpal",
- "directories",
- "eframe",
- "egui_extras",
- "global-hotkey",
- "image",
- "muda",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "objc2-screen-capture-kit",
- "os_info",
- "pulldown-cmark",
- "resvg",
- "rfd",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "toml",
- "ureq",
- "whisper-rs",
 ]
 
 [[package]]

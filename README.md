@@ -1,4 +1,4 @@
-# Teleprompter
+# Lectern
 
 A desktop teleprompter, written in Rust with egui, that stays out of your screen share while you present.
 
@@ -36,9 +36,9 @@ with `cargo build --no-default-features`.
 
 Settings live in `settings.toml` and recent Scripts in `state.json`, in the OS config folder:
 
-- macOS: `~/Library/Application Support/Teleprompter/`
-- Windows: `%APPDATA%\Teleprompter\config\`
-- Linux: `~/.config/teleprompter/`
+- macOS: `~/Library/Application Support/Lectern/`
+- Windows: `%APPDATA%\Lectern\config\`
+- Linux: `~/.config/lectern/`
 
 Delete them to reset. A file that can't be read is renamed to `*.bad` and defaults are used.
 

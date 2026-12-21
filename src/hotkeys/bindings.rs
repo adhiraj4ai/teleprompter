@@ -43,7 +43,7 @@ impl HotkeyAction {
             Self::NextSection => "Next Section",
             Self::ToggleClickThrough => "Click-through on/off",
             Self::TogglePrompter => "Show/hide Prompter",
-            Self::Focus => "Focus Teleprompter",
+            Self::Focus => "Focus Lectern",
         }
     }
 

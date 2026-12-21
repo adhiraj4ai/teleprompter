@@ -37,10 +37,10 @@ jobs:
       - name: Merge into one universal binary
         run: |
           mkdir -p target/universal-apple-darwin/release
-          lipo -create -output target/universal-apple-darwin/release/teleprompter \
-            target/aarch64-apple-darwin/release/teleprompter \
-            target/x86_64-apple-darwin/release/teleprompter
-          lipo -info target/universal-apple-darwin/release/teleprompter
+          lipo -create -output target/universal-apple-darwin/release/lectern \
+            target/aarch64-apple-darwin/release/lectern \
+            target/x86_64-apple-darwin/release/lectern
+          lipo -info target/universal-apple-darwin/release/lectern
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
@@ -50,20 +50,20 @@ jobs:
           cargo packager --formats app \
             --binaries-dir target/universal-apple-darwin/release \
             --out-dir target/packager
-          test -d target/packager/Teleprompter.app
+          test -d target/packager/Lectern.app
 
       - name: Ad-hoc sign
         run: |
-          codesign --force --deep --sign - target/packager/Teleprompter.app
-          codesign --verify --deep --strict --verbose=2 target/packager/Teleprompter.app
+          codesign --force --deep --sign - target/packager/Lectern.app
+          codesign --verify --deep --strict --verbose=2 target/packager/Lectern.app
 
       # upload-artifact drops file permissions and symlinks, so the bundle is zipped
       # with ditto first and the zip is what travels.
       - name: Zip with ditto
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent target/packager/Teleprompter.app \
-            "dist/Teleprompter-${GITHUB_REF_NAME}-macos-universal.zip"
+          ditto -c -k --keepParent target/packager/Lectern.app \
+            "dist/Lectern-${GITHUB_REF_NAME}-macos-universal.zip"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -93,10 +93,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
-          Copy-Item target/release/teleprompter.exe stage/Teleprompter.exe
+          Copy-Item target/release/lectern.exe stage/Lectern.exe
           Copy-Item docs/INSTALL.md stage/INSTALL.md
           Copy-Item assets/fonts/OFL.txt stage/FONTS-LICENSE.txt
-          Compress-Archive -Path stage/* -DestinationPath "dist/Teleprompter-$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive -Path stage/* -DestinationPath "dist/Lectern-$env:GITHUB_REF_NAME-windows-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -122,5 +122,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/*.zip \
-            --title "Teleprompter $GITHUB_REF_NAME" \
+            --title "Lectern $GITHUB_REF_NAME" \
             --notes-file docs/INSTALL.md

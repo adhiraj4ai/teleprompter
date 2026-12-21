@@ -76,7 +76,7 @@ pub fn describe(result: &ShareTestResult) -> (bool, String) {
         ),
         Err(ShareTestError::PermissionDenied) => (
             false,
-            "Share test needs Screen Recording permission. Allow Teleprompter in System \
+            "Share test needs Screen Recording permission. Allow Lectern in System \
              Settings › Privacy & Security › Screen Recording, then try again."
                 .into(),
         ),

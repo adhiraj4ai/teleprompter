@@ -16,7 +16,7 @@ impl fmt::Display for RegistrationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The hotkey {} for \"{}\" is taken by another app or another Teleprompter window: choose another under Global hotkeys.",
+            "The hotkey {} for \"{}\" is taken by another app or another Lectern window: choose another under Global hotkeys.",
             self.binding.label(),
             self.action.label(),
         )
@@ -34,7 +34,7 @@ pub fn refused_notice(errors: &[RegistrationError]) -> Option<String> {
         many => {
             let keys: Vec<String> = many.iter().map(|e| e.binding.label()).collect();
             Some(format!(
-                "{} global hotkeys ({}) are taken by another app or another Teleprompter window: \
+                "{} global hotkeys ({}) are taken by another app or another Lectern window: \
                  choose others under Global hotkeys.",
                 many.len(),
                 keys.join(", ")
@@ -107,7 +107,7 @@ mod tests {
         ])
         .unwrap();
         assert!(text.starts_with("3 global hotkeys"), "{text}");
-        assert!(text.contains("another Teleprompter window"), "{text}");
+        assert!(text.contains("another Lectern window"), "{text}");
         assert!(!text.contains("HotKey {"), "{text}");
     }
 }

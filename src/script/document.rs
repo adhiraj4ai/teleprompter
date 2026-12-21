@@ -158,7 +158,7 @@ fn parse_for(path: Option<&Path>, text: &str, format: ScriptFormat) -> Vec<Block
 /// or full disk mid-save never leaves half a Script. Keeps the old file's permissions.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut temp_name = path.as_os_str().to_owned();
-    temp_name.push(".teleprompter-tmp");
+    temp_name.push(".lectern-tmp");
     let temp = PathBuf::from(temp_name);
     std::fs::write(&temp, bytes)?;
     if let Ok(meta) = std::fs::metadata(path) {

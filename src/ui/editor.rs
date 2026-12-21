@@ -497,7 +497,7 @@ pub fn main_menu(
     menu::separator(ui);
     add(
         ui,
-        MenuItem::new("Quit Teleprompter").shortcut(keys::QUIT),
+        MenuItem::new("Quit Lectern").shortcut(keys::QUIT),
         EditorAction::Quit,
     );
     actions.extend(recent_actions);
@@ -593,7 +593,7 @@ pub fn choice_dialog<Next>(
                 ui.heading(format!("{} needs a permission", binding.label()));
                 ui.label(
                     "macOS only lets apps watch media keys with Accessibility permission. \
-                     After you continue, allow Teleprompter in System Settings › Privacy & \
+                     After you continue, allow Lectern in System Settings › Privacy & \
                      Security › Accessibility. Ordinary key combinations need no permission.",
                 );
                 ui.horizontal(|ui| {
@@ -620,7 +620,7 @@ pub fn choice_dialog<Next>(
                 ui.heading("Bring back your untitled Script?");
                 let words = text.split_whitespace().count();
                 ui.label(format!(
-                    "Teleprompter kept an unsaved Script from last time ({words} words)."
+                    "Lectern kept an unsaved Script from last time ({words} words)."
                 ));
                 ui.horizontal(|ui| {
                     if ui.button("Restore").clicked() {
