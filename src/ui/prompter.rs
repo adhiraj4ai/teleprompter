@@ -7,6 +7,7 @@ use eframe::egui;
 use crate::reading::{Anchors, Reading};
 use crate::script::ScriptDocument;
 use crate::settings::{Appearance, MouseInput, Point, WheelNotches};
+use crate::voice::ScriptWords;
 
 use super::layout::{Content, Placed, ScriptLayout, TextStyle};
 use super::theme;
@@ -40,6 +41,8 @@ pub struct PrompterOutput {
     pub end_offset: f32,
     /// Paragraph and Section jump targets from this frame's layout.
     pub anchors: Anchors,
+    /// The spoken words and where they sit, while Voice follow is on.
+    pub words: Option<ScriptWords>,
 }
 
 pub struct PrompterView<'a> {
@@ -49,6 +52,8 @@ pub struct PrompterView<'a> {
     /// Warn that this system can't keep the window out of shares.
     /// A warning to show over the Script, such as "Visible in shares".
     pub share_badge: Option<&'static str>,
+    /// Voice follow is on, so the spoken words' places are needed.
+    pub voice_follow: bool,
 }
 
 /// Draws the Script and turns the mouse over it into events. Remembers the last layout,
@@ -58,12 +63,18 @@ pub struct Stage {
     wheel_notches: WheelNotches,
     last_end_offset: f32,
     last_anchors: Anchors,
+    last_words: Option<ScriptWords>,
 }
 
 impl Stage {
     /// The layout from the last frame the Prompter was drawn.
     pub fn last_layout(&self) -> (f32, Anchors) {
         (self.last_end_offset, self.last_anchors.clone())
+    }
+
+    /// The spoken words from the last frame the Prompter was drawn with Voice follow on.
+    pub fn last_words(&self) -> Option<ScriptWords> {
+        self.last_words.clone()
     }
 
     /// Draws the Prompter into `rect` (the caller paints the window background).
@@ -95,8 +106,11 @@ impl Stage {
         );
         output.end_offset = layout.end_offset;
         output.anchors = layout.anchors(view.document.blocks());
+        // Placing every word costs a little, so only while Voice follow needs it.
+        output.words = view.voice_follow.then(|| layout.spoken_words());
         self.last_end_offset = output.end_offset;
         self.last_anchors = output.anchors.clone();
+        self.last_words = output.words.clone();
 
         let line_y = reading_line_y(rect, appearance.placement.reading_line_fraction());
         if view.document.blocks().is_empty() {

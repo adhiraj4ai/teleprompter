@@ -24,10 +24,15 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
 
+      # whisper.cpp (Voice follow) would otherwise tune itself to the build machine's CPU,
+      # which breaks the Intel build made on an Apple silicon runner and can break
+      # recipients' Macs. Intel Macs from 2013 on have AVX2.
       - name: Build both architectures
         run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
+          GGML_NATIVE=OFF cargo build --release --locked --target aarch64-apple-darwin
+          GGML_NATIVE=OFF GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON \
+            CMAKE_OSX_ARCHITECTURES=x86_64 \
+            cargo build --release --locked --target x86_64-apple-darwin
 
       - name: Merge into one universal binary
         run: |
@@ -74,7 +79,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # A portable whisper.cpp (Voice follow), not one tuned to the build machine's CPU.
       - name: Build
+        env:
+          GGML_NATIVE: "OFF"
+          GGML_AVX: "ON"
+          GGML_AVX2: "ON"
+          GGML_FMA: "ON"
+          GGML_F16C: "ON"
         run: cargo build --release --locked
 
       - name: Zip

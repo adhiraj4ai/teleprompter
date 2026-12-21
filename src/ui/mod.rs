@@ -18,4 +18,5 @@ pub mod prompter;
 pub mod settings_panel;
 pub mod theme;
 pub mod traffic_lights;
+pub mod voice;
 pub mod widgets;

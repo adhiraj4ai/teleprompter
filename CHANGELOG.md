@@ -2,6 +2,16 @@
 
 Versions are by month: `2026.12.0` is the December 2026 release.
 
+## Unreleased
+
+### Reading
+- **Voice follow**: the Script scrolls with your voice. Turn on **Voice** beside the speed
+  controls (or Settings › Reading), press Play and read aloud: the line you're reading
+  stays on the Reading line, the Script waits when you pause or ad-lib, and it catches up
+  when you skip ahead or go back over a line. Jumping or scrolling by hand carries on
+  from the new place. Speech is recognised on your computer with a Whisper model file
+  you choose once (for example `ggml-base.en.bin`); nothing is sent anywhere.
+
 ## 2026.12.1 (December 2026)
 
 ### Mac

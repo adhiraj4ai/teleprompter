@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Galley, text::LayoutJob};
+use eframe::egui::{self, Galley, text::CCursor, text::LayoutJob};
 
 use crate::reading::Anchors;
 use crate::script::{Block, Cell, ImageSource, ListMarker, Span};
+use crate::voice::ScriptWords;
 
 use super::fonts;
 
@@ -93,6 +94,20 @@ impl ScriptLayout {
             .map(|(_, top)| *top)
             .collect();
         Anchors::new(paragraphs, sections)
+    }
+
+    /// The words a presenter reads aloud, each with the offset that puts its line on the
+    /// Reading line, for Voice follow. Code blocks and tables are left out.
+    pub fn spoken_words(&self) -> ScriptWords {
+        let mut words = ScriptWords::default();
+        for item in &self.items {
+            if let Content::Text(galley) = &item.content {
+                words.push_text(galley.text(), |at| {
+                    item.top + galley.pos_from_cursor(CCursor::new(at)).min.y
+                });
+            }
+        }
+        words
     }
 }
 

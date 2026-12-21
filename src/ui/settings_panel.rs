@@ -56,6 +56,7 @@ pub struct SettingsView<'a> {
     pub hotkeys: &'a Bindings,
     pub clicker: &'a crate::settings::clicker::Clicker,
     pub share: ShareView,
+    pub voice: super::voice::VoiceView<'a>,
 }
 
 pub fn popup(
@@ -246,6 +247,8 @@ fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorA
             ui.end_row();
         });
     target_length(ui, view.target_seconds, actions);
+    super::voice::settings(ui, view.voice, actions);
+    ui.add_space(8.0);
     let mut autosave = view.autosave;
     let switch = ui
         .add(Switch::new(&mut autosave, "Save the Script automatically"))

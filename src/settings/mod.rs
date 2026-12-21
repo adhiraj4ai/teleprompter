@@ -17,6 +17,8 @@ pub use placement::{Placement, Point, Size};
 pub use recent::RecentScripts;
 pub use state::{AppState, WindowFrame, WindowLayout};
 
+use std::path::PathBuf;
+
 use crate::hotkeys::Bindings;
 use crate::reading::SpeedLevel;
 
@@ -37,6 +39,8 @@ pub struct Settings {
     pub autosave: bool,
     /// Keep the app's windows out of screen shares and recordings.
     pub hide_from_shares: bool,
+    /// The Whisper model file Voice follow recognises speech with, once chosen.
+    pub voice_model: Option<PathBuf>,
     pub mouse: MouseActions,
     /// Global hotkeys.
     pub hotkeys: Bindings,
@@ -55,6 +59,7 @@ impl Default for Settings {
             target_seconds: None,
             autosave: true,
             hide_from_shares: true,
+            voice_model: None,
             mouse: MouseActions::default(),
             hotkeys: Bindings::default(),
             clicker: clicker::Clicker::default(),

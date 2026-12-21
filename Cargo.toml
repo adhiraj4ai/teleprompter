@@ -24,8 +24,17 @@ copyright = "A teleprompter that stays out of your screen share."
 [package.metadata.packager.macos]
 # ScreenCaptureKit, used by "Test my share", arrived in macOS 12.3.
 minimum-system-version = "12.3"
+# Adds the microphone prompt text that Voice follow needs.
+info-plist-path = "assets/macos/Info.plist"
+
+[features]
+default = ["voice"]
+# Voice follow: listens on the microphone and recognises speech on this computer with
+# whisper.cpp. Builds whisper.cpp from source, so it needs CMake and a C++ compiler.
+voice = ["dep:cpal", "dep:whisper-rs"]
 
 [dependencies]
+cpal = { version = "0.18", optional = true }
 directories = "6"
 eframe = "0.38"
 egui_extras = { version = "0.38", features = ["file", "image"] }
@@ -38,6 +47,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2"
 toml = "0.9"
+whisper-rs = { version = "0.16", optional = true }
 
 [dev-dependencies]
 resvg = "0.51.0"

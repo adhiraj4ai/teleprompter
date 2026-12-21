@@ -1,6 +1,7 @@
 //! Composition root: owns app state, runs the window and carries out its actions.
 
 mod dialogs;
+mod voice;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -29,6 +30,8 @@ use crate::ui::native_menu::{MenuState, NativeMenu};
 use crate::ui::player::{self, Player, PlayerView};
 use crate::ui::prompter::PrompterEvent;
 use crate::ui::{exclusion::ScreenShareExclusion, notices::Notices};
+use crate::voice::VoiceService;
+use voice::VoiceControl;
 
 /// Longest frame step fed to the Reading, so a stall never jumps the Script far ahead.
 const MAX_FRAME_SECONDS: f32 = 0.1;
@@ -160,6 +163,8 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 Some(store) => Box::new(store),
                 None => Box::new(NullStore),
             };
+            let voice_ctx = cc.egui_ctx.clone();
+            let voice = crate::voice::listen::voice_service(move || voice_ctx.request_repaint());
             let ctx = cc.egui_ctx.clone();
             let (hotkeys, hotkey_error): (Box<dyn HotkeyService>, _) =
                 match GlobalHotkeys::new(move || ctx.request_repaint()) {
@@ -172,6 +177,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                 hotkeys,
                 share_safety: Os::current().share_safety(),
                 share_tester: crate::platform::share_tester(),
+                voice,
             });
             if font_report.unavailable.contains(&app.appearance.font) {
                 app.report_error(format!(
@@ -206,6 +212,8 @@ pub struct Services {
     /// How far this OS keeps the windows out of shares.
     pub share_safety: ShareSafety,
     pub share_tester: Box<dyn ShareTester>,
+    /// Listens to the presenter for Voice follow.
+    pub voice: Box<dyn VoiceService>,
 }
 
 /// What to do once unsaved changes have been dealt with.
@@ -276,6 +284,8 @@ pub struct TeleprompterApp {
     autosave_timer: Debounce,
     /// Keep the windows out of screen shares.
     hide_from_shares: bool,
+    /// Scrolls the Script with the presenter's voice.
+    voice: VoiceControl,
 }
 
 /// Where the presenter was in a Script, found again after it's reloaded.
@@ -297,6 +307,7 @@ impl TeleprompterApp {
             hotkeys: hotkey_service,
             share_safety,
             share_tester,
+            voice,
         } = services;
         let mut notices = Notices::default();
         let settings = take_notice(store.load_settings(), &mut notices);
@@ -353,6 +364,7 @@ impl TeleprompterApp {
             autosave: launch.autosave,
             autosave_timer: Debounce::default(),
             hide_from_shares: launch.hide_from_shares,
+            voice: VoiceControl::new(voice, launch.voice_model),
         }
     }
 
@@ -371,6 +383,7 @@ impl TeleprompterApp {
             target_seconds: self.target_seconds,
             autosave: self.autosave,
             hide_from_shares: self.hide_from_shares,
+            voice_model: self.voice.model().map(Path::to_owned),
             mouse: self.mouse,
             hotkeys: self.hotkeys.clone(),
             clicker: self.clicker.clone(),
@@ -665,6 +678,10 @@ impl TeleprompterApp {
                     }
                 }
             }
+            EditorAction::SetVoiceFollow(on) => self.set_voice_follow(on),
+            EditorAction::ChooseVoiceModel => {
+                self.choose_voice_model();
+            }
             EditorAction::RestoreRecovery => {
                 if let Some(PendingChoice::RecoverUntitled { text }) = self.pending.take() {
                     self.replace_document(ScriptDocument::new_untitled());
@@ -871,6 +888,7 @@ impl TeleprompterApp {
         self.edit_buffer = document.text().to_owned();
         self.document = document;
         self.reading = Reading::new(self.reading.speed(), self.reading.countdown_enabled());
+        self.reading.set_voice_follow(self.voice.is_on());
         self.end_offset = 0.0;
         self.anchors = Anchors::default();
         self.resume_to = None;
@@ -1037,6 +1055,32 @@ impl TeleprompterApp {
             }
         };
         self.handle(action);
+    }
+
+    /// Whether the Script follows the presenter's voice.
+    pub fn voice_follow(&self) -> bool {
+        self.voice.is_on()
+    }
+
+    /// Turns Voice follow on or off, first asking for a speech model if none is chosen.
+    fn set_voice_follow(&mut self, on: bool) {
+        let needs_model = self.voice.set_on(on, &mut self.reading, &mut self.notices);
+        if needs_model && self.choose_voice_model() {
+            self.voice
+                .set_on(true, &mut self.reading, &mut self.notices);
+        }
+    }
+
+    /// Asks for the Whisper model file. True when one was chosen.
+    fn choose_voice_model(&mut self) -> bool {
+        match self.dialogs.pick_voice_model() {
+            Some(path) => {
+                self.voice
+                    .set_model(path, &mut self.reading, &mut self.notices);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Sets the speed that scrolls the rest of the Script in the time left before the
@@ -1245,6 +1289,7 @@ impl eframe::App for TeleprompterApp {
             section_offsets: &self.anchors.sections,
             current_section: self.anchors.section_at(self.reading.offset()),
             end_offset: self.end_offset,
+            voice: self.voice.view(),
         };
         let output = self
             .player
@@ -1254,6 +1299,12 @@ impl eframe::App for TeleprompterApp {
         }
         self.state.layout = self.player.layout();
         self.apply_layout(output.prompter.end_offset, output.prompter.anchors);
+        self.voice.frame(
+            &mut self.reading,
+            output.prompter.words,
+            self.end_offset,
+            &mut self.notices,
+        );
         for event in output.prompter.events {
             self.handle_prompter(event);
         }
