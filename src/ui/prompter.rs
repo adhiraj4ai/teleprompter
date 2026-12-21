@@ -54,6 +54,8 @@ pub struct PrompterView<'a> {
     pub share_badge: Option<&'static str>,
     /// Voice follow is on, so the spoken words' places are needed.
     pub voice_follow: bool,
+    /// How many words of the Script have been said, to grey them. Zero greys nothing.
+    pub spoken: usize,
 }
 
 /// Draws the Script and turns the mouse over it into events. Remembers the last layout,
@@ -103,6 +105,7 @@ impl Stage {
             view.document.blocks(),
             style,
             rect.width() - 2.0 * MARGIN,
+            view.spoken,
         );
         output.end_offset = layout.end_offset;
         output.anchors = layout.anchors(view.document.blocks());

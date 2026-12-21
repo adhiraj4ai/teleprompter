@@ -11,7 +11,7 @@ use super::{Listener, SAMPLE_RATE, SpeechGate, Transcriber};
 use crate::voice::{VoiceError, VoiceEvent, VoiceService};
 
 /// How often the newest audio is recognised.
-const STEP: Duration = Duration::from_millis(300);
+const STEP: Duration = Duration::from_millis(120);
 /// How much of the newest audio each round recognises. Long enough for a phrase, short
 /// enough to recognise quickly.
 const WINDOW_SECONDS: f32 = 4.0;

@@ -349,6 +349,7 @@ impl Player {
                     appearance: view.appearance,
                     share_badge: view.share_badge,
                     voice_follow: view.voice.on,
+                    spoken: view.voice.spoken,
                 };
                 self.stage
                     .show(ui, stage_rect, &prompter, &mut out.prompter);

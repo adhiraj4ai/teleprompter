@@ -39,6 +39,18 @@ impl VoiceFollow {
         self.words.offset_of(index)
     }
 
+    /// The scroll offset for having said `position` words, partway through the next
+    /// word if fractional. Moves smoothly down the Script as `position` grows.
+    pub fn offset_at(&self, position: f32) -> Option<f32> {
+        self.words.offset_at(position)
+    }
+
+    /// How many of the Script's words the presenter has already said: those before the
+    /// next word they are expected to say.
+    pub fn spoken(&self) -> usize {
+        self.tracker.position().min(self.words.len())
+    }
+
     /// The words around the presenter's place, to prime the recogniser.
     pub fn hint(&self) -> String {
         let from = self.tracker.position().saturating_sub(HINT_BEHIND);
@@ -75,6 +87,18 @@ mod tests {
         follow.anchor(80.0);
         assert!(follow.hint().starts_with("about rivers and lakes and how"));
         assert_eq!(follow.hear(&words("the water gets")), Some(80.0));
+    }
+
+    #[test]
+    fn the_words_before_the_place_count_as_spoken() {
+        let mut follow = follow();
+        assert_eq!(follow.spoken(), 0);
+        follow.hear(&words("good morning and welcome"));
+        assert_eq!(follow.spoken(), 4);
+        follow.anchor(80.0);
+        assert_eq!(follow.spoken(), 14);
+        follow.anchor(10_000.0);
+        assert!(follow.spoken() <= 20);
     }
 
     #[test]

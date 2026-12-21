@@ -65,6 +65,24 @@ impl ScriptWords {
         Some(index.min(self.words.len() - 1))
     }
 
+    /// The scroll offset for having said `position` words (a fraction counts partway
+    /// through the next one): the top of the line the next word is on, moving smoothly
+    /// towards the following line as that line's words are said.
+    pub fn offset_at(&self, position: f32) -> Option<f32> {
+        if self.words.is_empty() || !position.is_finite() {
+            return None;
+        }
+        let last = self.words.len() - 1;
+        let position = position.clamp(0.0, self.words.len() as f32);
+        let line = self.words[(position.floor() as usize).min(last)].offset;
+        // The words sharing this line, as a range of indexes.
+        let first = self.words.partition_point(|word| word.offset < line - 0.5);
+        let end = self.words.partition_point(|word| word.offset <= line + 0.5);
+        let next = self.words.get(end).map_or(line, |word| word.offset);
+        let through = ((position - first as f32) / (end - first) as f32).clamp(0.0, 1.0);
+        Some(line + through * (next - line))
+    }
+
     /// Up to `count` words from `index` on, joined with spaces: a hint of what the
     /// presenter is about to say.
     pub fn text_from(&self, index: usize, count: usize) -> String {
@@ -113,6 +131,22 @@ mod tests {
         assert_eq!(words.index_at(60.0), Some(4));
         assert_eq!(words.index_at(10_000.0), Some(5));
         assert_eq!(ScriptWords::default().index_at(0.0), None);
+    }
+
+    #[test]
+    fn the_offset_moves_smoothly_through_a_line_and_into_the_next() {
+        let words = sample();
+        // Words 0-1 sit on the line at 0, words 2-3 on the line at 50, 4-5 at 120.
+        assert_eq!(words.offset_at(0.0), Some(0.0));
+        assert_eq!(words.offset_at(1.0), Some(25.0));
+        assert_eq!(words.offset_at(2.0), Some(50.0));
+        assert_eq!(words.offset_at(3.0), Some(85.0));
+        assert_eq!(words.offset_at(4.0), Some(120.0));
+        // The last line has nowhere further to go.
+        assert_eq!(words.offset_at(5.5), Some(120.0));
+        assert_eq!(words.offset_at(99.0), Some(120.0));
+        assert_eq!(ScriptWords::default().offset_at(0.0), None);
+        assert_eq!(words.offset_at(f32::NAN), None);
     }
 
     #[test]
