@@ -1309,14 +1309,13 @@ impl eframe::App for TeleprompterApp {
         }
         self.state.layout = self.player.layout();
         self.apply_layout(output.prompter.end_offset, output.prompter.anchors);
-        self.voice.frame(
-            &mut self.reading,
-            output.prompter.words,
-            self.end_offset,
-            &mut self.notices,
-        );
+        self.voice
+            .frame(&mut self.reading, output.prompter.words, &mut self.notices);
         for event in output.prompter.events {
             self.handle_prompter(event);
+        }
+        if self.voice.advance(dt, &mut self.reading, self.end_offset) {
+            ctx.request_repaint();
         }
 
         let hide = self.hide_from_shares;

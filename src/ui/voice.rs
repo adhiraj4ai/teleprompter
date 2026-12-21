@@ -23,6 +23,8 @@ pub struct VoiceView<'a> {
     pub selected: Option<SpeechModel>,
     /// A model being downloaded.
     pub download: Option<DownloadView>,
+    /// How many words of the Script the presenter has said so far, while listening.
+    pub spoken: usize,
 }
 
 /// A model on its way.
@@ -145,6 +147,7 @@ mod tests {
             model: None,
             selected: None,
             download: None,
+            spoken: 0,
         };
         assert_eq!(view.status(), "Loading the speech model…");
         let downloading = VoiceView {

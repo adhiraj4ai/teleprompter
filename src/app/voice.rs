@@ -38,7 +38,16 @@ pub struct VoiceControl {
     /// The target this control last gave the Reading. A different one means the
     /// presenter moved the Script themselves.
     steered_to: Option<f32>,
+    /// How many words are shown as said. It catches up with the words the listener has
+    /// placed a little at a time, so the grey and the scroll move word by word, not in
+    /// the lumps recognition arrives in.
+    shown: f32,
 }
+
+/// How fast the shown place catches up, in words a second, however little it has to.
+const CATCH_UP_MIN: f32 = 4.0;
+/// Extra catch-up speed for each word still to cover, so a long jump doesn't crawl.
+const CATCH_UP_PER_WORD: f32 = 5.0;
 
 impl VoiceControl {
     pub fn new(
@@ -55,6 +64,7 @@ impl VoiceControl {
             on: false,
             listening: false,
             steered_to: None,
+            shown: 0.0,
         }
     }
 
@@ -73,6 +83,11 @@ impl VoiceControl {
             listening: self.listening,
             model: self.model.as_deref(),
             selected: self.model.as_deref().and_then(SpeechModel::from_path),
+            spoken: if self.on && self.listening {
+                self.shown.floor() as usize
+            } else {
+                0
+            },
             download: self.fetching.as_ref().map(|f| DownloadView {
                 model: f.model,
                 fraction: f
@@ -239,7 +254,6 @@ impl VoiceControl {
         &mut self,
         reading: &mut Reading,
         words: Option<ScriptWords>,
-        end_offset: f32,
         notices: &mut Notices,
     ) {
         for event in self.downloads.poll() {
@@ -252,26 +266,47 @@ impl VoiceControl {
         if relaid || reading.voice_target() != self.steered_to {
             // The Script changed or the presenter moved it: carry on from the Reading line.
             self.follow.anchor(reading.offset());
+            self.shown = self.follow.spoken() as f32;
             self.steered_to = reading.voice_target();
         }
         for event in self.service.poll() {
-            self.event(event, reading, end_offset, notices);
+            self.event(event, reading, notices);
         }
         if self.on {
             self.service.set_hint(&self.follow.hint());
         }
     }
 
-    fn event(
-        &mut self,
-        event: VoiceEvent,
-        reading: &mut Reading,
-        end_offset: f32,
-        notices: &mut Notices,
-    ) {
+    /// Once a frame, after [`Self::frame`]: moves the shown place towards the one the
+    /// listener found, and scrolls the Script to it. True while there's more to move.
+    pub fn advance(&mut self, dt: f32, reading: &mut Reading, end_offset: f32) -> bool {
+        if !self.on || !self.listening {
+            self.shown = 0.0;
+            return false;
+        }
+        let target = self.follow.spoken() as f32;
+        if target < self.shown {
+            // Back to an earlier line: no point walking there.
+            self.shown = target;
+        } else {
+            let gap = target - self.shown;
+            let speed = CATCH_UP_MIN + CATCH_UP_PER_WORD * gap;
+            self.shown = (self.shown + speed * dt).min(target);
+        }
+        if reading.phase() == Phase::Playing
+            && let Some(offset) = self.follow.offset_at(self.shown)
+        {
+            reading.set_voice_target(offset, end_offset);
+            self.steered_to = reading.voice_target();
+        }
+        self.shown < target
+    }
+
+    fn event(&mut self, event: VoiceEvent, reading: &mut Reading, notices: &mut Notices) {
         match event {
             VoiceEvent::Listening => {
                 self.listening = true;
+                self.shown = self.follow.spoken() as f32;
                 notices.info(LISTENING_NOTICE);
             }
             VoiceEvent::Heard(heard) => {
@@ -279,10 +314,8 @@ impl VoiceControl {
                 if reading.phase() != Phase::Playing {
                     return;
                 }
-                if let Some(target) = self.follow.hear(&heard) {
-                    reading.set_voice_target(target, end_offset);
-                    self.steered_to = reading.voice_target();
-                }
+                // The place moves on; `advance` carries the shown place and the Script to it.
+                self.follow.hear(&heard);
             }
             VoiceEvent::Stopped(err) => {
                 self.turn_off(reading);
@@ -415,7 +448,7 @@ mod tests {
         control.set_on(true, &mut reading, &mut notices);
         script.borrow_mut().pending.push(VoiceEvent::Listening);
         reading.play();
-        control.frame(&mut reading, Some(words()), END, &mut notices);
+        control.frame(&mut reading, Some(words()), &mut notices);
         (control, script, reading, notices)
     }
 
@@ -455,11 +488,11 @@ mod tests {
             done: 50,
             total: Some(100),
         });
-        control.frame(&mut reading, None, END, &mut notices);
+        control.frame(&mut reading, None, &mut notices);
         assert_eq!(control.view().download.and_then(|d| d.fraction), Some(0.5));
 
         let path = arrives(&fetches, SpeechModel::DEFAULT);
-        control.frame(&mut reading, None, END, &mut notices);
+        control.frame(&mut reading, None, &mut notices);
         assert!(control.is_on());
         assert_eq!(control.view().download, None);
         assert_eq!(control.model(), Some(path.as_path()));
@@ -474,7 +507,7 @@ mod tests {
             SpeechModel::DEFAULT,
             "the connection was lost".into(),
         ));
-        control.frame(&mut reading, None, END, &mut notices);
+        control.frame(&mut reading, None, &mut notices);
         assert!(!control.is_on());
         assert!(!control.view().on);
         assert_eq!(control.model(), None);
@@ -490,7 +523,7 @@ mod tests {
         control.set_on(false, &mut reading, &mut notices);
         assert!(!control.view().on);
         arrives(&fetches, SpeechModel::DEFAULT);
-        control.frame(&mut reading, None, END, &mut notices);
+        control.frame(&mut reading, None, &mut notices);
         assert!(!control.is_on());
         assert!(control.model().is_some(), "ready for next time");
         assert!(script.borrow().started.is_empty());
@@ -519,7 +552,7 @@ mod tests {
             "keeps listening with the old model meanwhile"
         );
         let path = arrives(&fetches, SpeechModel::Small);
-        control.frame(&mut reading, None, END, &mut notices);
+        control.frame(&mut reading, None, &mut notices);
         assert_eq!(control.view().selected, Some(SpeechModel::Small));
         assert_eq!(script.borrow().started.last(), Some(&path));
         assert!(control.is_on());
@@ -583,9 +616,49 @@ mod tests {
     fn what_is_heard_steers_the_reading() {
         let (mut control, script, mut reading, mut notices) = following();
         script.borrow_mut().pending.push(heard("tonight we look"));
-        control.frame(&mut reading, Some(words()), END, &mut notices);
-        assert_eq!(reading.voice_target(), Some(100.0));
+        control.frame(&mut reading, Some(words()), &mut notices);
+        control.advance(10.0, &mut reading, END);
+        // Three of the line's six words said: halfway to the next line.
+        assert_eq!(reading.voice_target(), Some(150.0));
         assert!(script.borrow().hint.contains("stars"));
+    }
+
+    #[test]
+    fn the_place_and_the_grey_catch_up_word_by_word() {
+        let (mut control, script, mut reading, mut notices) = following();
+        let shown = |control: &VoiceControl| control.view().spoken;
+        assert_eq!(shown(&control), 0);
+        script
+            .borrow_mut()
+            .pending
+            .push(heard("good evening and welcome tonight we look"));
+        control.frame(&mut reading, Some(words()), &mut notices);
+        // Seven words arrive at once, but are shown a few at a time.
+        assert!(control.advance(0.1, &mut reading, END));
+        let first = shown(&control);
+        assert!((0..7).contains(&first), "{first}");
+        let mut last = first;
+        for _ in 0..40 {
+            if !control.advance(0.05, &mut reading, END) {
+                break;
+            }
+            assert!(shown(&control) >= last);
+            last = shown(&control);
+        }
+        assert_eq!(shown(&control), 7);
+        assert!(!control.advance(0.05, &mut reading, END));
+    }
+
+    #[test]
+    fn going_back_does_not_walk_there() {
+        let (mut control, script, mut reading, mut notices) = following();
+        script.borrow_mut().pending.push(heard("tonight we look"));
+        control.frame(&mut reading, Some(words()), &mut notices);
+        control.advance(10.0, &mut reading, END);
+        assert_eq!(control.view().spoken, 7);
+        reading.seek(0.0, END);
+        control.frame(&mut reading, Some(words()), &mut notices);
+        assert_eq!(control.view().spoken, 0);
     }
 
     #[test]
@@ -593,7 +666,8 @@ mod tests {
         let (mut control, script, mut reading, mut notices) = following();
         reading.pause();
         script.borrow_mut().pending.push(heard("tonight we look"));
-        control.frame(&mut reading, Some(words()), END, &mut notices);
+        control.frame(&mut reading, Some(words()), &mut notices);
+        control.advance(10.0, &mut reading, END);
         assert_eq!(reading.voice_target(), Some(0.0));
     }
 
@@ -601,14 +675,15 @@ mod tests {
     fn a_manual_jump_carries_on_from_the_new_place() {
         let (mut control, script, mut reading, mut notices) = following();
         reading.seek(200.0, END);
-        control.frame(&mut reading, Some(words()), END, &mut notices);
+        control.frame(&mut reading, Some(words()), &mut notices);
         assert!(
             script.borrow().hint.contains("planets"),
             "{}",
             script.borrow().hint
         );
         script.borrow_mut().pending.push(heard("the planets that"));
-        control.frame(&mut reading, Some(words()), END, &mut notices);
+        control.frame(&mut reading, Some(words()), &mut notices);
+        control.advance(10.0, &mut reading, END);
         assert_eq!(reading.voice_target(), Some(200.0));
     }
 
@@ -621,7 +696,7 @@ mod tests {
             .push(VoiceEvent::Stopped(VoiceError::Microphone(
                 "unplugged".into(),
             )));
-        control.frame(&mut reading, Some(words()), END, &mut notices);
+        control.frame(&mut reading, Some(words()), &mut notices);
         assert!(!control.is_on());
         assert_eq!(reading.voice_target(), None);
         assert_eq!(script.borrow().stopped, 1);
