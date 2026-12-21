@@ -20,6 +20,18 @@ Both windows ask the OS to keep them out of screen shares and recordings.
   keep the Prompter on a display you don't share. Help › Test my share checks your Mac.
 - Older Windows and Linux: the Prompter shows a "May be visible in shares" badge.
 
+## Voice follow
+
+Turn on **Voice** (left of the speed slider, or Settings › Reading) and the Script scrolls
+with your voice instead of at a fixed speed. Speech is recognised on your computer with
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp); nothing leaves it. The first time,
+choose a Whisper model file, such as `ggml-base.en.bin` (English, 142 MB) or the faster
+`ggml-tiny.en.bin` (75 MB), from
+[whisper.cpp's models](https://huggingface.co/ggerganov/whisper.cpp/tree/main).
+
+Building it compiles whisper.cpp, which needs CMake and a C++ compiler. Build without it
+with `cargo build --no-default-features`.
+
 ## Where settings are kept
 
 Settings live in `settings.toml` and recent Scripts in `state.json`, in the OS config folder:

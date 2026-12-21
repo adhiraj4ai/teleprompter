@@ -22,6 +22,8 @@ warning: use **Open Anyway** as above.
 
 - **Help › Test my share** asks for **Screen Recording**.
 - Binding a **media key** (⏯ ⏭ ⏮) as a global hotkey asks for **Accessibility**.
+- Turning on **Voice follow** asks for the **Microphone**. Speech is recognised on your
+  Mac and never leaves it.
 
 Ordinary hotkeys such as ⌃⌥Space need no permission.
 

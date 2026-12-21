@@ -13,3 +13,4 @@ pub mod reading;
 pub mod script;
 pub mod settings;
 pub mod ui;
+pub mod voice;

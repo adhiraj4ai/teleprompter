@@ -37,6 +37,10 @@ impl FileDialogs for FakeDialogs {
     fn pick_save_path(&self, _default_name: &str) -> Option<PathBuf> {
         self.save.borrow_mut().pop().flatten()
     }
+
+    fn pick_voice_model(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// What a [`MemoryStore`] holds, shared with the test so it can look inside.
@@ -118,6 +122,7 @@ fn app_with_hotkeys(
         // A real promise, so the first-launch tip stays out of unrelated tests.
         share_safety: ShareSafety::Hidden,
         share_tester: Box::new(crate::platform::NoShareTest),
+        voice: Box::new(crate::voice::NoVoice),
     })
 }
 
@@ -936,6 +941,7 @@ fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> Tel
         hotkeys: Box::new(FakeHotkeys::default()),
         share_safety: safety,
         share_tester: Box::new(tester),
+        voice: Box::new(crate::voice::NoVoice),
     })
 }
 

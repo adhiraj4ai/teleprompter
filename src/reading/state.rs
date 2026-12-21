@@ -2,6 +2,21 @@ use super::{Anchors, Eased, Jump, SpeedLevel};
 
 pub const COUNTDOWN_SECONDS: f32 = 3.0;
 const SPEED_EASE_SECONDS: f32 = 0.25;
+/// How quickly Voice follow glides to the line just spoken: about two thirds of the way
+/// in this many seconds, so a jump reads as a smooth scroll.
+const VOICE_GLIDE_SECONDS: f32 = 0.3;
+/// Closer than this, in pixels, Voice follow has arrived.
+const VOICE_ARRIVED: f32 = 0.5;
+
+/// What moves the Script while it plays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Drive {
+    /// Scrolls steadily at the Scroll speed.
+    Speed,
+    /// Follows the presenter's voice: glides to `target` (the offset of the line just
+    /// spoken) and waits there for the next words.
+    Voice { target: f32 },
+}
 
 /// Where a Reading is in its life.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +42,7 @@ pub struct Reading {
     countdown_enabled: bool,
     /// Seconds spent scrolling since this Reading started, for the talk timer.
     elapsed: f32,
+    drive: Drive,
 }
 
 impl Default for Reading {
@@ -44,6 +60,41 @@ impl Reading {
             speed_px: Eased::new(0.0, SPEED_EASE_SECONDS),
             countdown_enabled,
             elapsed: 0.0,
+            drive: Drive::Speed,
+        }
+    }
+
+    pub fn drive(&self) -> Drive {
+        self.drive
+    }
+
+    /// Switches between scrolling at the Scroll speed and following the voice. Voice
+    /// follow starts by holding the Script where it is.
+    pub fn set_voice_follow(&mut self, on: bool) {
+        self.drive = if on {
+            Drive::Voice {
+                target: self.offset,
+            }
+        } else {
+            Drive::Speed
+        };
+    }
+
+    /// Where Voice follow is gliding to, if it's on.
+    pub fn voice_target(&self) -> Option<f32> {
+        match self.drive {
+            Drive::Voice { target } => Some(target),
+            Drive::Speed => None,
+        }
+    }
+
+    /// Glides to `target` (clamped to the Script), the offset of the line just spoken.
+    /// Ignored unless Voice follow is on.
+    pub fn set_voice_target(&mut self, target: f32, end_offset: f32) {
+        if matches!(self.drive, Drive::Voice { .. }) && target.is_finite() {
+            self.drive = Drive::Voice {
+                target: target.clamp(0.0, end_offset.max(0.0)),
+            };
         }
     }
 
@@ -101,6 +152,9 @@ impl Reading {
             Phase::Finished => {
                 self.offset = 0.0;
                 self.elapsed = 0.0;
+                if let Drive::Voice { target } = &mut self.drive {
+                    *target = 0.0;
+                }
                 self.start_phase()
             }
             Phase::Paused => Phase::Playing,
@@ -145,6 +199,10 @@ impl Reading {
             return;
         }
         self.offset = offset.clamp(0.0, end_offset.max(0.0));
+        if let Drive::Voice { target } = &mut self.drive {
+            // The presenter moved the Script themselves: wait for their voice here.
+            *target = self.offset;
+        }
         if self.phase == Phase::Finished && self.offset < end_offset {
             self.phase = Phase::Paused;
         }
@@ -227,10 +285,24 @@ impl Reading {
 
     fn scroll(&mut self, dt: f32, end_offset: f32) {
         self.elapsed += dt;
-        self.offset += self.speed_px.value() * dt;
+        match self.drive {
+            Drive::Speed => self.offset += self.speed_px.value() * dt,
+            Drive::Voice { target } => self.glide(target, dt),
+        }
         if self.offset >= end_offset {
             self.offset = end_offset;
             self.phase = Phase::Finished;
+        }
+    }
+
+    /// Moves part of the way to `target`, the same share each second whatever the
+    /// frame rate, and lands exactly once close enough.
+    fn glide(&mut self, target: f32, dt: f32) {
+        let gap = target - self.offset;
+        if gap.abs() <= VOICE_ARRIVED {
+            self.offset = target;
+        } else {
+            self.offset += gap * (1.0 - (-dt / VOICE_GLIDE_SECONDS).exp());
         }
     }
 
@@ -506,6 +578,100 @@ mod tests {
         reading.play();
         reading.tick(1.0, 40.0, 10_000.0);
         assert!((reading.elapsed() - 1.5).abs() < 1e-4);
+    }
+
+    fn following(end: f32) -> Reading {
+        let mut reading = Reading::new(SpeedLevel::DEFAULT, false);
+        reading.set_voice_follow(true);
+        reading.tick(0.0, FONT, end);
+        reading.play();
+        reading
+    }
+
+    #[test]
+    fn voice_follow_holds_still_until_words_are_placed() {
+        let mut reading = following(END);
+        reading.tick(5.0, FONT, END);
+        assert_eq!(reading.offset(), 0.0);
+        assert_eq!(reading.phase(), Phase::Playing);
+        assert!(
+            (reading.elapsed() - 5.0).abs() < 1e-4,
+            "the talk timer still runs"
+        );
+    }
+
+    #[test]
+    fn voice_follow_glides_to_the_line_spoken_and_stops_there() {
+        let mut reading = following(END);
+        reading.set_voice_target(300.0, END);
+        reading.tick(0.1, FONT, END);
+        let first = reading.offset();
+        assert!(first > 0.0 && first < 300.0, "{first}");
+        for _ in 0..60 {
+            reading.tick(0.05, FONT, END);
+        }
+        assert_eq!(reading.offset(), 300.0);
+        reading.tick(1.0, FONT, END);
+        assert_eq!(reading.offset(), 300.0, "waits for the next words");
+    }
+
+    #[test]
+    fn voice_follow_can_go_back_to_a_line_read_again() {
+        let mut reading = following(END);
+        reading.seek(500.0, END);
+        reading.set_voice_target(420.0, END);
+        for _ in 0..60 {
+            reading.tick(0.05, FONT, END);
+        }
+        assert_eq!(reading.offset(), 420.0);
+    }
+
+    #[test]
+    fn voice_targets_are_clamped_and_ignored_when_off() {
+        let mut reading = following(100.0);
+        reading.set_voice_target(5_000.0, 100.0);
+        assert_eq!(reading.voice_target(), Some(100.0));
+        reading.set_voice_target(f32::NAN, 100.0);
+        assert_eq!(reading.voice_target(), Some(100.0));
+
+        let mut steady = Reading::default();
+        steady.set_voice_target(50.0, 100.0);
+        assert_eq!(steady.voice_target(), None);
+        assert_eq!(steady.drive(), Drive::Speed);
+    }
+
+    #[test]
+    fn moving_the_script_by_hand_waits_for_the_voice_there() {
+        let mut reading = following(END);
+        reading.set_voice_target(300.0, END);
+        reading.seek(800.0, END);
+        assert_eq!(reading.voice_target(), Some(800.0));
+        reading.tick(1.0, FONT, END);
+        assert_eq!(reading.offset(), 800.0);
+    }
+
+    #[test]
+    fn voice_follow_finishes_at_the_last_line() {
+        let mut reading = following(100.0);
+        reading.set_voice_target(100.0, 100.0);
+        for _ in 0..60 {
+            reading.tick(0.05, FONT, 100.0);
+        }
+        assert_eq!(reading.phase(), Phase::Finished);
+        reading.play();
+        assert_eq!(
+            reading.voice_target(),
+            Some(0.0),
+            "starting again waits at the top"
+        );
+    }
+
+    #[test]
+    fn turning_voice_follow_off_goes_back_to_the_scroll_speed() {
+        let mut reading = following(END);
+        reading.set_voice_follow(false);
+        reading.tick(1.0, FONT, END);
+        assert!((reading.offset() - 16.0).abs() < 1e-3);
     }
 
     #[test]

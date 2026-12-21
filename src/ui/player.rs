@@ -25,6 +25,7 @@ use super::notices::Notices;
 use super::prompter::{PrompterEvent, PrompterOutput, PrompterView, Stage};
 use super::settings_panel::{self, SettingsTab, SettingsView};
 use super::theme::{self, ACCENT};
+use super::voice::{self, VoiceView};
 use super::widgets::{
     self, ICON_BUTTON, ICON_GLYPH, IconButton, PLAY_BUTTON, PillToggle, PlayButton, ThinSlider,
 };
@@ -64,6 +65,7 @@ pub struct PlayerView<'a, Next> {
     pub current_section: Option<usize>,
     /// From the last layout.
     pub end_offset: f32,
+    pub voice: VoiceView<'a>,
 }
 
 #[derive(Default)]
@@ -309,6 +311,7 @@ impl Player {
                     reading: view.reading,
                     appearance: view.appearance,
                     share_badge: view.share_badge,
+                    voice_follow: view.voice.on,
                 };
                 self.stage
                     .show(ui, stage_rect, &prompter, &mut out.prompter);
@@ -352,6 +355,7 @@ impl Player {
             let (end_offset, anchors) = self.stage.last_layout();
             out.prompter.end_offset = end_offset;
             out.prompter.anchors = anchors;
+            out.prompter.words = self.stage.last_words().filter(|_| view.voice.on);
         }
 
         self.popups_ui(
@@ -467,6 +471,7 @@ impl Player {
                 hotkeys: view.hotkeys,
                 clicker: view.clicker,
                 share: view.share,
+                voice: view.voice,
             };
             let mut close_settings = false;
             ctx.show_viewport_immediate(settings_viewport_id(), builder, |ui, _class| {
@@ -946,7 +951,8 @@ fn control_bar<Next>(
         },
     );
 
-    // Lower row: speed on the left, play controls in the exact middle, look on the right.
+    // Lower row: Voice follow and speed on the left, play controls in the exact middle,
+    // look on the right.
     let (row, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), PLAY_BUTTON),
         egui::Sense::hover(),
@@ -973,6 +979,8 @@ fn control_bar<Next>(
         zones.left,
         egui::Layout::left_to_right(egui::Align::Center),
     );
+    voice::pill(&mut left, view.voice, PILL_WIDTH, actions);
+    widgets::divider(&mut left, DIVIDER);
     speed(&mut left, reading, groups.speed_label, actions);
 
     let mut centre = zone(
@@ -987,7 +995,7 @@ fn control_bar<Next>(
         zones.right,
         egui::Layout::right_to_left(egui::Align::Center),
     );
-    toggles(&mut right, view.appearance, reading, actions);
+    toggles(&mut right, view, actions);
     if groups.look {
         widgets::divider(&mut right, DIVIDER);
         look(&mut right, view.appearance, actions);
@@ -1015,7 +1023,8 @@ fn row_width(items: &[f32]) -> f32 {
 /// How wide each group of the lower row is. Every widget in it has a fixed size, so this
 /// is exact, and the play controls can be centred without measuring a frame first.
 fn group_widths(groups: ControlGroups) -> GroupWidths {
-    let mut left = vec![ICON_BUTTON, SPEED_SLIDER, ICON_BUTTON];
+    // Voice follow sits with the speed: both decide how the Script moves.
+    let mut left = vec![PILL_WIDTH, DIVIDER, ICON_BUTTON, SPEED_SLIDER, ICON_BUTTON];
     if groups.speed_label {
         left.push(SPEED_LABEL);
     }
@@ -1143,12 +1152,10 @@ fn look(ui: &mut egui::Ui, appearance: &Appearance, actions: &mut Vec<EditorActi
     }
 }
 
-fn toggles(
-    ui: &mut egui::Ui,
-    appearance: &Appearance,
-    reading: &Reading,
-    actions: &mut Vec<EditorAction>,
-) {
+/// Mirror and Countdown pills (laid out right to left).
+fn toggles<Next>(ui: &mut egui::Ui, view: &PlayerView<'_, Next>, actions: &mut Vec<EditorAction>) {
+    let appearance = view.appearance;
+    let reading = view.reading;
     let mut mirror = appearance.mirror;
     let pill = PillToggle::new(
         &mut mirror,
@@ -1536,8 +1543,11 @@ mod tests {
         let all = group_widths(ControlGroups::ALL);
         // Top, previous topic, back, Play, forward, next topic: five gaps.
         assert_eq!(all.centre, 44.0 + 5.0 * 32.0 + 5.0 * 6.0);
-        // −, slider, +, readout: three gaps.
-        assert_eq!(all.left, 32.0 + 90.0 + 32.0 + 64.0 + 3.0 * 6.0);
+        // Voice, divider, −, slider, +, readout: five gaps.
+        assert_eq!(
+            all.left,
+            56.0 + 12.0 + 32.0 + 90.0 + 32.0 + 64.0 + 5.0 * 6.0
+        );
         let fewest = group_widths(ControlGroups {
             paragraphs: false,
             look: false,

@@ -28,6 +28,10 @@ _Avoid_: rate, pace
 The marked line in the Prompter window where the presenter's eyes rest. The text being spoken sits on it.
 _Avoid_: cursor, marker, focus line
 
+**Voice follow**:
+Scrolling the Script by recognising what the presenter reads aloud, so the spoken line stays on the Reading line, instead of scrolling at the Scroll speed.
+_Avoid_: voice scroll, speech sync, auto-follow
+
 **Countdown**:
 The short pause, shown as 3-2-1, between starting a Reading and the Script beginning to scroll.
 _Avoid_: delay, timer

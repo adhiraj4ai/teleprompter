@@ -7,6 +7,8 @@ pub trait FileDialogs {
     fn pick_script(&self) -> Option<PathBuf>;
     /// Asks where to save, suggesting `default_name`. `None` means cancelled.
     fn pick_save_path(&self, default_name: &str) -> Option<PathBuf>;
+    /// Asks for a Whisper speech model file. `None` means cancelled.
+    fn pick_voice_model(&self) -> Option<PathBuf>;
 }
 
 /// Native dialogs from the OS.
@@ -27,5 +29,12 @@ impl FileDialogs for NativeDialogs {
             .add_filter("Plain text", &["txt"])
             .set_file_name(default_name)
             .save_file()
+    }
+
+    fn pick_voice_model(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose a Whisper speech model")
+            .add_filter("Whisper model", &["bin"])
+            .pick_file()
     }
 }

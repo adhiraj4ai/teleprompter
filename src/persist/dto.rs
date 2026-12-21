@@ -25,6 +25,32 @@ pub struct SettingsFile {
     clicker: ClickerSection,
     editor: EditorSection,
     sharing: SharingSection,
+    voice: VoiceSection,
+}
+
+/// `[voice]`: Voice follow. An empty `model` means none has been chosen.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct VoiceSection {
+    model: String,
+}
+
+impl From<&Option<PathBuf>> for VoiceSection {
+    fn from(model: &Option<PathBuf>) -> Self {
+        Self {
+            model: model
+                .as_deref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
+}
+
+impl VoiceSection {
+    fn model(&self) -> Option<PathBuf> {
+        let model = self.model.trim();
+        (!model.is_empty()).then(|| PathBuf::from(model))
+    }
 }
 
 /// `[sharing]`: screen sharing.
@@ -343,6 +369,7 @@ impl From<&Settings> for SettingsFile {
             sharing: SharingSection {
                 hide: settings.hide_from_shares,
             },
+            voice: (&settings.voice_model).into(),
         }
     }
 }
@@ -375,6 +402,7 @@ impl From<SettingsFile> for Settings {
             clicker: file.clicker.into(),
             autosave: file.editor.autosave,
             hide_from_shares: file.sharing.hide,
+            voice_model: file.voice.model(),
         }
     }
 }
@@ -772,6 +800,22 @@ countdown = false
         assert!(text.contains("[sharing]"));
         let back: SettingsFile = toml::from_str(&text).unwrap();
         assert!(!Settings::from(back).hide_from_shares);
+    }
+
+    #[test]
+    fn the_voice_model_is_remembered_and_unset_by_default() {
+        let old: SettingsFile = toml::from_str("[reading]\nspeed = 3\n").expect("parses");
+        assert_eq!(Settings::from(old).voice_model, None);
+        let blank: SettingsFile = toml::from_str("[voice]\nmodel = \"  \"\n").expect("parses");
+        assert_eq!(Settings::from(blank).voice_model, None);
+        let settings = Settings {
+            voice_model: Some(PathBuf::from("/models/ggml-base.en.bin")),
+            ..Settings::default()
+        };
+        let text = toml::to_string(&SettingsFile::from(&settings)).expect("serialises");
+        assert!(text.contains("[voice]"));
+        let back: SettingsFile = toml::from_str(&text).expect("parses");
+        assert_eq!(Settings::from(back).voice_model, settings.voice_model);
     }
 
     #[test]

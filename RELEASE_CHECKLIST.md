@@ -20,6 +20,15 @@ On a machine (or user account) that has never run the app:
 - [ ] Windows: unzip, **More info › Run anyway** works; no console window opens behind the app.
 - [ ] The first-launch screen-share tip appears once (macOS) and not again after relaunch.
 
+## 2b. Voice follow
+
+- [ ] Turning on **Voice** asks for a model file the first time, then (macOS) asks for the
+      Microphone with the text from `assets/macos/Info.plist`.
+- [ ] Reading a page aloud keeps the spoken line on the Reading line; pausing to talk
+      off-script holds the Script still; skipping a paragraph catches up.
+- [ ] On the Intel half of the universal app (or an Intel Mac), Voice follow still
+      recognises speech.
+
 ## 3. Screen-share exclusion, per OS
 
 Share and watch from a second device. Note the OS version and app version tested.

@@ -49,6 +49,10 @@ pub enum EditorAction {
     SetAutosave(bool),
     /// Keep the windows out of screen shares, or let them show.
     SetHideFromShares(bool),
+    /// Scroll with the presenter's voice, or at the Scroll speed.
+    SetVoiceFollow(bool),
+    /// Pick the Whisper model file Voice follow uses.
+    ChooseVoiceModel,
     /// Bring back the untitled Script kept from last time.
     RestoreRecovery,
     /// Throw away the untitled Script kept from last time.
