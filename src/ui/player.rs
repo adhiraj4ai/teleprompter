@@ -239,7 +239,7 @@ impl Player {
             // Start with pop-ups closed; Script and Settings open on click or shortcut.
             // Debug builds only: open both pop-ups, for screenshots while developing.
             #[cfg(debug_assertions)]
-            if std::env::var_os("TELEPROMPTER_DEV_DRAWERS").is_some() {
+            if std::env::var_os("LECTERN_DEV_DRAWERS").is_some() {
                 self.popups = Popups {
                     script: true,
                     settings: true,
@@ -496,7 +496,7 @@ impl Player {
 
         if self.popups.script {
             let builder = self.script_place.builder(
-                popup_viewport("Script — Teleprompter", [560.0, 480.0], [380.0, 280.0])
+                popup_viewport("Script — Lectern", [560.0, 480.0], [380.0, 280.0])
                     .with_drag_and_drop(true)
                     .with_window_level(level),
             );
@@ -544,7 +544,7 @@ impl Player {
 
         if self.popups.settings {
             let builder = self.settings_place.builder(
-                popup_viewport("Settings — Teleprompter", [480.0, 460.0], [380.0, 320.0])
+                popup_viewport("Settings — Lectern", [480.0, 460.0], [380.0, 320.0])
                     .with_window_level(level),
             );
             let settings = SettingsView {
@@ -1726,7 +1726,7 @@ fn user_active(ctx: &egui::Context) -> bool {
 
 fn set_title(ctx: &egui::Context, document: &ScriptDocument) {
     let marker = if document.is_dirty() { "• " } else { "" };
-    let title = format!("{marker}{} — Teleprompter", document.display_name());
+    let title = format!("{marker}{} — Lectern", document.display_name());
     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 }
 

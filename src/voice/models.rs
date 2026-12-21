@@ -111,8 +111,7 @@ impl ModelDownloads for NoDownloads {
 
 /// The per-user folder the downloaded models are kept in.
 pub fn models_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "Teleprompter")
-        .map(|dirs| dirs.data_dir().join("models"))
+    directories::ProjectDirs::from("", "", "Lectern").map(|dirs| dirs.data_dir().join("models"))
 }
 
 #[cfg(feature = "voice")]

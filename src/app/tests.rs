@@ -102,20 +102,16 @@ impl Store for MemoryStore {
     }
 }
 
-fn app(dialogs: FakeDialogs) -> TeleprompterApp {
+fn app(dialogs: FakeDialogs) -> LecternApp {
     app_with(dialogs, MemoryStore::default())
 }
 
-fn app_with(dialogs: FakeDialogs, store: MemoryStore) -> TeleprompterApp {
+fn app_with(dialogs: FakeDialogs, store: MemoryStore) -> LecternApp {
     app_with_hotkeys(dialogs, store, FakeHotkeys::default())
 }
 
-fn app_with_hotkeys(
-    dialogs: FakeDialogs,
-    store: MemoryStore,
-    hotkeys: FakeHotkeys,
-) -> TeleprompterApp {
-    TeleprompterApp::new(Services {
+fn app_with_hotkeys(dialogs: FakeDialogs, store: MemoryStore, hotkeys: FakeHotkeys) -> LecternApp {
+    LecternApp::new(Services {
         dialogs: Box::new(dialogs),
         store: Box::new(store),
         hotkeys: Box::new(hotkeys),
@@ -405,7 +401,7 @@ fn sectioned_layout() -> (f32, Anchors) {
     )
 }
 
-fn notice_texts(app: &TeleprompterApp) -> Vec<String> {
+fn notice_texts(app: &LecternApp) -> Vec<String> {
     app.notices()
         .items()
         .iter()
@@ -550,7 +546,7 @@ fn the_section_being_read_is_remembered() {
 }
 
 /// Opens [`SECTIONED`] in a fresh app that remembers the presenter was in Section `section`.
-fn reopen_at_section(section: usize) -> (tempfile::TempDir, TeleprompterApp) {
+fn reopen_at_section(section: usize) -> (tempfile::TempDir, LecternApp) {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "talk.md", SECTIONED).canonicalize().unwrap();
     let mut state = AppState::default();
@@ -651,7 +647,7 @@ fn wheel(pixels: f32, notches: i32) -> PrompterEvent {
 }
 
 /// An app showing [`SECTIONED`] with its layout known, playing.
-fn playing_app(store: MemoryStore) -> (tempfile::TempDir, TeleprompterApp) {
+fn playing_app(store: MemoryStore) -> (tempfile::TempDir, LecternApp) {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "talk.md", SECTIONED);
     let mut app = app_with(FakeDialogs::default(), store);
@@ -935,8 +931,8 @@ impl ShareTester for FakeShareTest {
     }
 }
 
-fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> TeleprompterApp {
-    TeleprompterApp::new(Services {
+fn app_on(safety: ShareSafety, store: MemoryStore, tester: FakeShareTest) -> LecternApp {
+    LecternApp::new(Services {
         dialogs: Box::new(FakeDialogs::default()),
         store: Box::new(store),
         hotkeys: Box::new(FakeHotkeys::default()),
@@ -1422,7 +1418,7 @@ fn fitting_without_a_target_does_nothing() {
 }
 
 /// An app with [`SECTIONED`] open from a file and laid out, paused in the Q&A Section.
-fn app_in_qa() -> (tempfile::TempDir, PathBuf, TeleprompterApp) {
+fn app_in_qa() -> (tempfile::TempDir, PathBuf, LecternApp) {
     let dir = tempfile::tempdir().unwrap();
     let path = file(&dir, "talk.md", SECTIONED);
     let mut app = app(FakeDialogs::default());

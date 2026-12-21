@@ -1,5 +1,5 @@
 //! Presentation clickers: the handheld remotes that send Page Up/Down, B, F5 and the
-//! like. They work while Teleprompter has focus, alongside its playback keys.
+//! like. They work while Lectern has focus, alongside its playback keys.
 
 /// What a clicker button can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -150,7 +150,7 @@ pub fn standard() -> Vec<(ClickerKey, ClickerAction)> {
 /// Why a custom clicker key was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ClickerError {
-    #[error("{} already does \"{}\" in Teleprompter, so it can't also be a clicker key.", .key.label(), .what)]
+    #[error("{} already does \"{}\" in Lectern, so it can't also be a clicker key.", .key.label(), .what)]
     Reserved { key: ClickerKey, what: String },
     #[error("{} is already the clicker key for \"{}\".", .key.label(), .action.label())]
     TakenBy {

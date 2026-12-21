@@ -149,7 +149,7 @@ pub fn menus() -> Vec<MenuSpec> {
     use MenuCommand as C;
     vec![
         MenuSpec {
-            title: "Teleprompter",
+            title: "Lectern",
             role: Role::Normal,
             entries: vec![
                 Native(NativeItem::About),
@@ -162,7 +162,7 @@ pub fn menus() -> Vec<MenuSpec> {
                 Native(NativeItem::HideOthers),
                 Native(NativeItem::ShowAll),
                 Separator,
-                with_key("Quit Teleprompter", C::Quit, keys::QUIT),
+                with_key("Quit Lectern", C::Quit, keys::QUIT),
             ],
         },
         MenuSpec {
@@ -235,7 +235,7 @@ pub fn menus() -> Vec<MenuSpec> {
             role: Role::Window,
             entries: vec![
                 with_key("Minimize", C::Minimise, keys::MINIMISE),
-                command("Focus Teleprompter", C::Focus),
+                command("Focus Lectern", C::Focus),
                 Separator,
                 with_key("Script", C::Script, keys::SCRIPT),
                 command("Settings", C::Settings),
@@ -339,13 +339,7 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Teleprompter",
-                "File",
-                "Edit",
-                "View",
-                "Playback",
-                "Window",
-                "Help"
+                "Lectern", "File", "Edit", "View", "Playback", "Window", "Help"
             ]
         );
         let roles: Vec<_> = menus().iter().map(|m| m.role).collect();

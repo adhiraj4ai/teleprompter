@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 /// Why Voice follow can't listen, or stopped listening.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VoiceError {
-    #[error("Voice follow isn't part of this build of Teleprompter.")]
+    #[error("Voice follow isn't part of this build of Lectern.")]
     Unavailable,
     #[error(
         "Voice follow needs a speech model. Choose a Whisper model file (.bin) under \

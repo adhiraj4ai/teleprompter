@@ -134,8 +134,10 @@ pub fn should_auto_resume(state: AutoResume) -> bool {
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
+    // Settings and models from when the app was called Teleprompter come across first.
+    crate::persist::migrate_legacy_folders();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Teleprompter")
+        .with_title("Lectern")
         .with_inner_size(player::DEFAULT_SIZE)
         .with_min_inner_size(player::MIN_SIZE)
         .with_decorations(false)
@@ -151,7 +153,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Teleprompter",
+        "Lectern",
         options,
         Box::new(|cc| {
             egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -174,7 +176,7 @@ pub fn run(initial_script: Option<PathBuf>) -> eframe::Result {
                     Ok(service) => (Box::new(service), None),
                     Err(err) => (Box::new(NoHotkeys), Some(err)),
                 };
-            let mut app = TeleprompterApp::new(Services {
+            let mut app = LecternApp::new(Services {
                 dialogs: Box::new(NativeDialogs),
                 store,
                 hotkeys,
@@ -231,7 +233,7 @@ pub enum Next {
     Quit,
 }
 
-pub struct TeleprompterApp {
+pub struct LecternApp {
     document: ScriptDocument,
     /// The editor's text buffer. Copied into the document only when it changes.
     edit_buffer: String,
@@ -304,7 +306,7 @@ struct Place {
 /// How often the open Script's file is looked at for changes.
 const FILE_CHECK_SECONDS: f64 = 1.0;
 
-impl TeleprompterApp {
+impl LecternApp {
     /// Starts with the settings and recent Scripts from `services.store`.
     pub fn new(services: Services) -> Self {
         let Services {
@@ -681,7 +683,7 @@ impl TeleprompterApp {
                         self.notices.info("Hidden from screen sharing again.");
                     } else {
                         self.notices
-                            .info("Teleprompter is now visible in screen shares and recordings.");
+                            .info("Lectern is now visible in screen shares and recordings.");
                     }
                 }
             }
@@ -1265,7 +1267,7 @@ impl TeleprompterApp {
     }
 }
 
-impl eframe::App for TeleprompterApp {
+impl eframe::App for LecternApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.stable_dt).min(MAX_FRAME_SECONDS);

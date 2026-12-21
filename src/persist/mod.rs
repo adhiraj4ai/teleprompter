@@ -9,7 +9,7 @@ mod file;
 
 use std::path::PathBuf;
 
-pub use file::FileStore;
+pub use file::{FileStore, migrate_legacy_folders};
 
 use crate::settings::{AppState, Settings};
 

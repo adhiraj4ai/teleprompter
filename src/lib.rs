@@ -1,4 +1,4 @@
-//! Teleprompter: a desktop prompter that stays out of screen shares.
+//! Lectern: a desktop prompter that stays out of screen shares.
 //!
 //! Domain logic (`script`, `reading`, `settings`, and the rules in `hotkeys`) has no egui
 //! dependency, so it can be tested in isolation. `persist` loads and saves settings,

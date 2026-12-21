@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Builds Teleprompter.app and a DMG for macOS, ad-hoc signed, without extra tools.
+# Builds Lectern.app and a DMG for macOS, ad-hoc signed, without extra tools.
 #
-#   scripts/package-macos.sh            build target/macos/Teleprompter.app and the DMG
-#   scripts/package-macos.sh --icon     also re-render assets/icon/Teleprompter.icns and
-#                                       the app's PNGs from assets/icon/teleprompter.svg
+#   scripts/package-macos.sh            build target/macos/Lectern.app and the DMG
+#   scripts/package-macos.sh --icon     also re-render assets/icon/Lectern.icns and
+#                                       the app's PNGs from assets/icon/lectern.svg
 #
 # The release workflow uses cargo-packager with the same icon and settings (Cargo.toml).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-NAME=Teleprompter
-BUNDLE_ID=app.teleprompter.desktop
+NAME=Lectern
+BUNDLE_ID=app.lectern.desktop
 MIN_MACOS=12.3
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 OUT="$ROOT/target/macos"
@@ -19,7 +19,7 @@ APP="$OUT/$NAME.app"
 ICNS="$ROOT/assets/icon/$NAME.icns"
 
 render_icon() {
-  local work svg="$ROOT/assets/icon/teleprompter.svg"
+  local work svg="$ROOT/assets/icon/lectern.svg"
   work=$(mktemp -d)
   # resvg keeps the transparency around the tile (QuickLook and sips paint it white).
   cargo build --quiet --example render_icon
@@ -49,7 +49,7 @@ cargo build --release
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/teleprompter "$APP/Contents/MacOS/teleprompter"
+cp target/release/lectern "$APP/Contents/MacOS/lectern"
 cp "$ICNS" "$APP/Contents/Resources/$NAME.icns"
 cp assets/fonts/OFL.txt "$APP/Contents/Resources/OFL.txt"
 
@@ -61,7 +61,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key><string>teleprompter</string>
+  <key>CFBundleExecutable</key><string>lectern</string>
   <key>CFBundleIconFile</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -70,6 +70,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Voice follow listens to you read so the Script scrolls with your voice. Speech is recognised on this Mac and never leaves it.</string>
   <key>NSHumanReadableCopyright</key><string>A teleprompter that stays out of your screen share.</string>
 </dict>
 </plist>

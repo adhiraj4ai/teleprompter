@@ -1,5 +1,5 @@
 [package]
-name = "teleprompter"
+name = "lectern"
 version = "2026.12.1"
 edition = "2024"
 description = "A teleprompter that stays out of your screen share."
@@ -7,18 +7,18 @@ license-file = "LICENSE"
 publish = false
 
 [package.metadata.packager]
-product-name = "Teleprompter"
-identifier = "app.teleprompter.desktop"
+product-name = "Lectern"
+identifier = "app.lectern.desktop"
 formats = ["app"]
 category = "Productivity"
 out-dir = "target/packager"
 # The release workflow merges both architectures into one binary here. cargo-packager
 # would otherwise look in target/debug, whatever --binaries-dir says.
 binaries-dir = "target/universal-apple-darwin/release"
-binaries = [{ path = "teleprompter", main = true }]
+binaries = [{ path = "lectern", main = true }]
 # The bundled fonts' licence travels with them.
 resources = ["assets/fonts/OFL.txt"]
-icons = ["assets/icon/Teleprompter.icns"]
+icons = ["assets/icon/Lectern.icns"]
 copyright = "A teleprompter that stays out of your screen share."
 
 [package.metadata.packager.macos]
