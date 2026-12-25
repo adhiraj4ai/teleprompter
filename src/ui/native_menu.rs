@@ -10,6 +10,7 @@ use super::menu_bar::MenuCommand;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuState {
     pub topics: bool,
+    pub presenting: bool,
     pub preview: bool,
     pub preview_available: bool,
     pub mirror: bool,
@@ -172,6 +173,7 @@ mod mac {
             let first = last == MenuState::default() && self.recent_items.is_empty();
             for (command, on) in [
                 (MenuCommand::Topics, state.topics),
+                (MenuCommand::Present, state.presenting),
                 (MenuCommand::Preview, state.preview),
                 (MenuCommand::Mirror, state.mirror),
                 (MenuCommand::AlwaysOnTop, state.always_on_top),
@@ -264,6 +266,7 @@ mod mac {
             Key::A => Code::KeyA,
             Key::C => Code::KeyC,
             Key::E => Code::KeyE,
+            Key::F => Code::KeyF,
             Key::M => Code::KeyM,
             Key::N => Code::KeyN,
             Key::O => Code::KeyO,

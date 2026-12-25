@@ -330,6 +330,8 @@ pub mod keys {
     pub const TOPICS: KeyboardShortcut = cmd(Key::T);
     pub const MINIMISE: KeyboardShortcut = cmd(Key::M);
     pub const PREVIEW: KeyboardShortcut = shift_cmd(Key::P);
+    /// ⇧⌘F: show only the Script and a slim control strip.
+    pub const PRESENT: KeyboardShortcut = shift_cmd(Key::F);
     /// ⌥⌘C: dock the Prompter under the camera, or put it back.
     pub const UNDER_CAMERA: KeyboardShortcut = KeyboardShortcut::new(
         Modifiers {

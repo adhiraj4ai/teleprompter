@@ -32,6 +32,10 @@ _Avoid_: cursor, marker, focus line
 Scrolling the Script by recognising what the presenter reads aloud, so the spoken line stays on the Reading line, instead of scrolling at the Scroll speed.
 _Avoid_: voice scroll, speech sync, auto-follow
 
+**Presentation mode**:
+The stripped-back view for presenting: the Script and the Reading line, a slim control strip, and the topics list, which the window grows to the left to hold when the pointer touches the left edge, so it never covers the Script that fades during a Reading and a hairline of progress. Tips wait until it ends; problems still show.
+_Avoid_: full screen, kiosk mode
+
 **Countdown**:
 The short pause, shown as 3-2-1, between starting a Reading and the Script beginning to scroll.
 _Avoid_: delay, timer

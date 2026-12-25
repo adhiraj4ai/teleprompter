@@ -53,6 +53,10 @@ pub enum EditorAction {
     SetVoiceFollow(bool),
     /// Pick the Whisper model file Voice follow uses.
     ChooseVoiceModel,
+    /// Use one of the offered speech models, downloading it if it isn't here yet.
+    SelectVoiceModel(crate::voice::SpeechModel),
+    /// Stop downloading a speech model.
+    CancelModelDownload,
     /// Bring back the untitled Script kept from last time.
     RestoreRecovery,
     /// Throw away the untitled Script kept from last time.
@@ -366,7 +370,7 @@ fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block]) {
                 link_color: theme::ACCENT,
             };
             let width = ui.available_width() - 2.0 * prompter::MARGIN;
-            let layout = ScriptLayout::build(ui.ctx(), blocks, style, width);
+            let layout = ScriptLayout::build(ui.ctx(), blocks, style, width, 0);
             let height = layout
                 .items
                 .last()

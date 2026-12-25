@@ -22,6 +22,7 @@ pub enum MenuCommand {
     Settings,
     Quit,
     Topics,
+    Present,
     Preview,
     Mirror,
     AlwaysOnTop,
@@ -193,6 +194,7 @@ pub fn menus() -> Vec<MenuSpec> {
             title: "View",
             role: Role::Normal,
             entries: vec![
+                toggle("Presentation Mode", C::Present, Some(keys::PRESENT)),
                 toggle("Topics", C::Topics, Some(keys::TOPICS)),
                 toggle("Script Preview", C::Preview, Some(keys::PREVIEW)),
                 Separator,
@@ -274,6 +276,7 @@ pub fn editor_action(command: MenuCommand, recent: &[std::path::PathBuf]) -> Opt
         C::UnderCamera => EditorAction::ToggleUnderCamera,
         C::Settings
         | C::Topics
+        | C::Present
         | C::Preview
         | C::Mirror
         | C::AlwaysOnTop

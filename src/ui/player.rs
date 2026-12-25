@@ -137,6 +137,13 @@ pub struct Player {
     settings_place: PopupPlace,
     popups: Popups,
     show_topics: bool,
+    /// Presentation mode: the Script, with its topics beside it on hover, and a slim control strip.
+    presenting: bool,
+    /// Presentation mode: the pointer is at the left edge, so the window grows to the
+    /// left to hold the topics.
+    topics_peek: bool,
+    /// The window's outer position and inner size from before it grew for the topics.
+    peek_base: Option<(egui::Pos2, egui::Vec2)>,
     topic_follower: TopicFollower,
     settings_tab: SettingsTab,
     fade: ChromeFade,
@@ -193,6 +200,10 @@ impl Player {
         self.show_topics
     }
 
+    pub fn presenting(&self) -> bool {
+        self.presenting
+    }
+
     /// A text field in any window has the keyboard.
     pub fn typing(&self) -> bool {
         self.typing
@@ -202,6 +213,7 @@ impl Player {
     pub fn menu_command(&mut self, ctx: &egui::Context, command: MenuCommand) {
         match command {
             MenuCommand::Topics => self.show_topics = !self.show_topics,
+            MenuCommand::Present => self.presenting = !self.presenting,
             MenuCommand::Script => self.popups.script = !self.popups.script,
             MenuCommand::Settings => self.popups.settings = true,
             MenuCommand::Minimise => minimise(ctx),
@@ -242,7 +254,7 @@ impl Player {
         editor::dropped_files(&ctx, &mut out.actions);
         self.popup_shortcuts(&ctx);
         // Before any widget runs, so a focused button never also takes Space or an arrow.
-        let escape_closes = self.popups.any_open();
+        let escape_closes = self.popups.any_open() || self.presenting;
         playback_keys(&ctx, view.clicker, escape_closes, &mut out.actions);
         self.sync_window(&ctx, &view, &mut out.prompter.events);
 
@@ -277,6 +289,7 @@ impl Player {
                 ctx.set_cursor_icon(egui::CursorIcon::None);
             }
 
+            let mut exit_presenting = false;
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 let rect = ui.max_rect();
                 let [r, g, b, a] = view.appearance.background_rgba();
@@ -289,18 +302,42 @@ impl Player {
                 self.paint_focus_flash(ui, rect);
                 // The logo sits after the window buttons, and moves into the corner
                 // once they fade.
-                super::brand::show_logo(
-                    ui.ctx(),
-                    rect,
-                    TITLE_HEIGHT,
-                    super::traffic_lights::WIDTH * alpha,
-                );
-                let show_topics = self.show_topics && rect.width() >= 520.0;
-                let topics_width = if show_topics {
-                    (rect.width() * 0.23).clamp(175.0, 225.0)
+                if !self.presenting {
+                    super::brand::show_logo(
+                        ui.ctx(),
+                        rect,
+                        TITLE_HEIGHT,
+                        super::traffic_lights::WIDTH * alpha,
+                    );
+                }
+                // Presentation mode keeps the topics, so the presenter sees where they are
+                // as the Script goes by, but only when the Script has any.
+                let show_topics = self.show_topics
+                    && rect.width() >= 520.0
+                    && !(self.presenting && view.topics.is_empty());
+                let panel_width = TOPICS_PANEL_WIDTH;
+                // Presentation mode keeps the Script's own width: the topics sit outside it,
+                // in room the window grows to the left to make, when the pointer asks.
+                self.topics_peek = self.presenting
+                    && show_topics
+                    && ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
+                        let reach = if self.peek_base.is_some() {
+                            panel_width + TOPICS_EDGE
+                        } else {
+                            TOPICS_EDGE
+                        };
+                        rect.contains(p) && p.x < rect.left() + reach
+                    });
+                self.sync_topics_room(&ctx, panel_width);
+                let extended = self
+                    .peek_base
+                    .is_some_and(|(_, size)| rect.width() > size.x + 1.0);
+                let topics_width = if (show_topics && !self.presenting) || extended {
+                    panel_width
                 } else {
                     0.0
                 };
+                let topics_visible = show_topics && (!self.presenting || extended);
                 let stage_rect = egui::Rect::from_min_max(
                     egui::pos2(rect.left() + topics_width, rect.top()),
                     rect.right_bottom(),
@@ -312,38 +349,81 @@ impl Player {
                     appearance: view.appearance,
                     share_badge: view.share_badge,
                     voice_follow: view.voice.on,
+                    spoken: view.voice.spoken,
                 };
                 self.stage
                     .show(ui, stage_rect, &prompter, &mut out.prompter);
 
-                if show_topics {
+                if self.presenting && show_topics && !extended {
+                    // A sliver at the edge says the topics are there.
+                    let tab = egui::Rect::from_min_size(
+                        egui::pos2(rect.left(), rect.top() + rect.height() * 0.35),
+                        egui::vec2(3.0, rect.height() * 0.3),
+                    );
+                    ui.painter().rect_filled(
+                        tab,
+                        1.5,
+                        egui::Color32::from_white_alpha((70.0 * (1.0 - alpha * 0.5)) as u8),
+                    );
+                }
+                if topics_visible {
+                    let bar_height = if self.presenting {
+                        COMPACT_HEIGHT
+                    } else {
+                        CONTROLS_HEIGHT
+                    };
                     let topics_rect = egui::Rect::from_min_max(
                         // Below the logo even when the title strip has faded.
                         egui::pos2(rect.left(), rect.top() + topics_top(rect, alpha)),
                         egui::pos2(
                             rect.left() + topics_width,
-                            rect.bottom() - CONTROLS_HEIGHT * alpha,
+                            rect.bottom() - bar_height * alpha,
                         ),
                     );
                     let reveal = self.topic_follower.update(view.current_section);
-                    topics_nav(
-                        ui,
-                        topics_rect,
-                        &mut self.show_topics,
-                        reveal,
-                        &view,
-                        &mut out.actions,
-                    );
+                    // Collapsing from the floating list would hide it for good.
+                    let mut floating = true;
+                    let collapse = if self.presenting {
+                        &mut floating
+                    } else {
+                        &mut self.show_topics
+                    };
+                    topics_nav(ui, topics_rect, collapse, reveal, &view, &mut out.actions);
                 }
 
+                // A glowing edge while the Script is moving, so it's plain the prompter is live.
+                let live = ctx.animate_bool_with_time(
+                    egui::Id::unique("running-glow"),
+                    view.reading.is_animating(),
+                    0.4,
+                );
+                if live > 0.0 {
+                    let now = ui.input(|i| i.time);
+                    paint_running_glow(ui.painter(), rect, live * glow_pulse(now));
+                    if view.reading.is_animating() {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(33));
+                    }
+                }
+                if self.presenting {
+                    // Whatever the controls aren't covering, a hairline shows the way.
+                    progress_hairline(ui, rect, 1.0 - alpha, &view);
+                }
                 if alpha > 0.0 {
                     self.title_bar(ui, rect, alpha, &view, &mut out);
-                    control_bar(ui, rect, alpha, &view, &mut out.actions);
+                    if self.presenting {
+                        exit_presenting = compact_bar(ui, rect, alpha, &view, &mut out.actions);
+                    } else {
+                        control_bar(ui, rect, alpha, &view, &mut out.actions);
+                    }
                 }
             });
+            if exit_presenting {
+                self.presenting = false;
+            }
 
             resize_grip(&ctx);
-            notices_overlay(&ctx, notices);
+            notices_overlay(&ctx, notices, self.presenting);
             if !choice_in_script
                 && !choice_in_settings
                 && let Some(choice) = view.pending
@@ -379,6 +459,9 @@ impl Player {
             if input.consume_shortcut(&super::menu::keys::SETTINGS) {
                 self.popups.settings = !self.popups.settings;
             }
+            if input.consume_shortcut(&super::menu::keys::PRESENT) {
+                self.presenting = !self.presenting;
+            }
             if input.consume_shortcut(&super::menu::keys::TOPICS) {
                 self.show_topics = !self.show_topics;
             }
@@ -388,7 +471,11 @@ impl Player {
         });
         let typing = ctx.egui_wants_keyboard_input();
         if !typing && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.popups = Popups::default();
+            if self.popups.any_open() {
+                self.popups = Popups::default();
+            } else {
+                self.presenting = false;
+            }
         }
     }
 
@@ -599,6 +686,10 @@ impl Player {
             None => {}
         }
         ui.add_space(super::traffic_lights::WIDTH - 10.0);
+        if self.presenting {
+            // Just the window buttons: the title, topics, Script and Settings wait outside.
+            return;
+        }
 
         // Room for the logo, which is drawn on its own so it stays when the strip fades.
         if super::brand::logo_rect(window_rect, TITLE_HEIGHT, 0.0).is_some() {
@@ -643,6 +734,12 @@ impl Player {
         ));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            let present =
+                IconButton::new(Icon::Preview, "Presentation mode: just the Script (⇧⌘F)")
+                    .label("Present");
+            if ui.add(present).clicked() {
+                self.presenting = true;
+            }
             let settings = IconButton::new(Icon::Settings, "Settings (⌘,)")
                 .label("Settings")
                 .selected(self.popups.settings);
@@ -656,6 +753,34 @@ impl Player {
                 self.popups.script = !self.popups.script;
             }
         });
+    }
+
+    /// Grows the window to the left by `width` while the topics are peeking, and puts it
+    /// back after, so the Script never moves or gets covered.
+    fn sync_topics_room(&mut self, ctx: &egui::Context, width: f32) {
+        match (self.topics_peek, self.peek_base) {
+            (true, None) => {
+                let (outer, inner) =
+                    ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+                if let (Some(outer), Some(inner)) = (outer, inner) {
+                    self.peek_base = Some((outer.min, inner.size()));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        inner.width() + width,
+                        inner.height(),
+                    )));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                        outer.min.x - width,
+                        outer.min.y,
+                    )));
+                }
+            }
+            (false, Some((position, size))) => {
+                self.peek_base = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+            }
+            _ => {}
+        }
     }
 
     /// Applies always-on-top, click-through and placement when they change.
@@ -1000,6 +1125,178 @@ fn control_bar<Next>(
         widgets::divider(&mut right, DIVIDER);
         look(&mut right, view.appearance, actions);
     }
+}
+
+/// How bright the running glow is at `now` seconds: a slow breath between 60% and 100%.
+fn glow_pulse(now: f64) -> f32 {
+    let breath = (now * std::f64::consts::TAU / GLOW_PERIOD_SECS).sin() as f32;
+    0.8 + 0.2 * breath
+}
+
+const GLOW_PERIOD_SECS: f64 = 3.0;
+
+/// A soft orange glow just inside the window's edge: a few strokes, fading inwards.
+fn paint_running_glow(painter: &egui::Painter, rect: egui::Rect, strength: f32) {
+    const LAYERS: u8 = 6;
+    for layer in 0..LAYERS {
+        let falloff = 1.0 - f32::from(layer) / f32::from(LAYERS);
+        let inset = 1.0 + f32::from(layer) * 1.5;
+        painter.rect_stroke(
+            rect.shrink(inset),
+            (10.0 - inset).max(2.0),
+            egui::Stroke::new(
+                1.6,
+                theme::ACCENT.gamma_multiply(0.75 * strength * falloff * falloff),
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Width of the topics list in Presentation mode, which sits outside the Script.
+const TOPICS_PANEL_WIDTH: f32 = 200.0;
+/// How close to the left edge the pointer brings out the topics in Presentation mode.
+const TOPICS_EDGE: f32 = 28.0;
+/// Height of the slim control strip used in presentation mode.
+const COMPACT_HEIGHT: f32 = 62.0;
+const TIME_LABEL: f32 = 56.0;
+
+/// A thin line along the bottom edge showing how far through the Script the presenter is.
+fn progress_hairline<Next>(
+    ui: &egui::Ui,
+    window_rect: egui::Rect,
+    opacity: f32,
+    view: &PlayerView<'_, Next>,
+) {
+    if opacity <= 0.0 {
+        return;
+    }
+    let fraction = view.reading.progress(view.end_offset).clamp(0.0, 1.0);
+    let y = window_rect.bottom() - 2.0;
+    let line = egui::Rect::from_min_max(
+        egui::pos2(window_rect.left() + 10.0, y),
+        egui::pos2(window_rect.right() - 10.0, y + 2.0),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(
+        line,
+        1.0,
+        egui::Color32::from_white_alpha((40.0 * opacity) as u8),
+    );
+    let done = egui::Rect::from_min_max(
+        line.min,
+        egui::pos2(line.left() + line.width() * fraction, line.bottom()),
+    );
+    painter.rect_filled(done, 1.0, theme::ACCENT.gamma_multiply(0.8 * opacity));
+}
+
+/// Presentation mode's controls: Voice and speed, play and topic jumps, the time left,
+/// and the way out. True when Exit was pressed.
+fn compact_bar<Next>(
+    ui: &mut egui::Ui,
+    window_rect: egui::Rect,
+    alpha: f32,
+    view: &PlayerView<'_, Next>,
+    actions: &mut Vec<EditorAction>,
+) -> bool {
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(window_rect.left(), window_rect.bottom() - COMPACT_HEIGHT),
+        window_rect.right_bottom(),
+    );
+    ui.interact(bar, ui.scope_id().with("compact-bg"), egui::Sense::click());
+    let inner = egui::Rect::from_min_max(
+        bar.min + egui::vec2(BAR_INSET, 6.0),
+        bar.max - egui::vec2(BAR_INSET, 6.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.multiply_opacity(alpha);
+    child.painter().rect_filled(
+        bar,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: 10,
+            se: 10,
+        },
+        theme::BAR_FILL,
+    );
+    let ui = &mut child;
+    let reading = view.reading;
+    let groups = ControlGroups {
+        paragraphs: false,
+        look: false,
+        speed_label: false,
+    };
+    let full = group_widths(groups);
+    let widths = GroupWidths {
+        right: row_width(&[TIME_LABEL, PILL_WIDTH]),
+        ..full
+    };
+    let (row, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), PLAY_BUTTON),
+        egui::Sense::hover(),
+    );
+    let zones = row_zones(
+        row.left(),
+        row.right(),
+        widths.centre,
+        widths.anchor,
+        ROW_GAP,
+    );
+    let zone = |ui: &mut egui::Ui, (from, to): (f32, f32), layout: egui::Layout| {
+        let rect = egui::Rect::from_x_y_ranges(from..=to, row.y_range());
+        let mut zone = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        zone.set_clip_rect(rect.intersect(ui.clip_rect()));
+        zone.spacing_mut().item_spacing.x = CONTROL_SPACING;
+        zone
+    };
+
+    let mut left = zone(
+        ui,
+        zones.left,
+        egui::Layout::left_to_right(egui::Align::Center),
+    );
+    voice::pill(&mut left, view.voice, PILL_WIDTH, actions);
+    widgets::divider(&mut left, DIVIDER);
+    speed(&mut left, reading, false, actions);
+
+    let mut centre = zone(
+        ui,
+        zones.centre,
+        egui::Layout::left_to_right(egui::Align::Center),
+    );
+    transport(&mut centre, reading.phase(), groups, actions);
+
+    let mut right = zone(
+        ui,
+        zones.right,
+        egui::Layout::right_to_left(egui::Align::Center),
+    );
+    let exit = right
+        .add_sized(
+            [PILL_WIDTH, 28.0],
+            egui::Button::new("Exit").corner_radius(14),
+        )
+        .on_hover_text("Back to the full window (Esc)")
+        .clicked();
+    let left_over = format_duration(
+        reading.remaining_seconds(view.end_offset, view.appearance.font_size.points()),
+    );
+    right
+        .add_sized(
+            [TIME_LABEL, 20.0],
+            egui::Label::new(
+                egui::RichText::new(format!("−{left_over}"))
+                    .monospace()
+                    .color(egui::Color32::from_gray(200)),
+            ),
+        )
+        .on_hover_text("Time left at this speed");
+    exit
 }
 
 /// Side padding of the control bar, equal on both sides so the row's middle is the
@@ -1463,8 +1760,17 @@ fn resize_grip(ctx: &egui::Context) {
 }
 
 /// Notices float under the title bar, where they can't be missed.
-fn notices_overlay(ctx: &egui::Context, notices: &mut Notices) {
+fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool) {
     if notices.items().is_empty() {
+        return;
+    }
+    // While presenting, only problems interrupt the Script. Tips wait.
+    if presenting
+        && !notices
+            .items()
+            .iter()
+            .any(|n| n.level == super::notices::NoticeLevel::Error)
+    {
         return;
     }
     egui::Area::new(egui::Id::unique("notices"))
@@ -1489,6 +1795,16 @@ fn notices_overlay(ctx: &egui::Context, notices: &mut Notices) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_running_glow_breathes_but_never_goes_out() {
+        let samples: Vec<f32> = (0..300).map(|i| glow_pulse(f64::from(i) * 0.01)).collect();
+        let (low, high) = samples
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+        assert!(low >= 0.59 && high <= 1.01, "{low} {high}");
+        assert!(high - low > 0.3, "it should visibly pulse");
+    }
 
     fn space_press() -> egui::RawInput {
         egui::RawInput {

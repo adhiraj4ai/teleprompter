@@ -34,3 +34,18 @@ pub fn voice_service(repaint: impl Fn() + Send + Sync + 'static) -> Box<dyn Voic
         Box::new(super::NoVoice)
     }
 }
+
+/// Downloads speech models in this build, or says it can't without the `voice` feature.
+pub fn model_downloads(
+    repaint: impl Fn() + Send + Sync + 'static,
+) -> Box<dyn super::ModelDownloads> {
+    #[cfg(feature = "voice")]
+    {
+        Box::new(super::models::BackgroundDownloads::new(repaint))
+    }
+    #[cfg(not(feature = "voice"))]
+    {
+        let _ = repaint;
+        Box::new(super::NoDownloads)
+    }
+}
