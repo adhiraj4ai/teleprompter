@@ -87,6 +87,14 @@ impl Widget for IconButton<'_> {
         };
         let (rect, response) =
             ui.allocate_exact_size(vec2(ICON_BUTTON + label_width, ICON_BUTTON), sense);
+        // Most buttons show only a picture, so screen readers get the tooltip as the name.
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                self.enabled,
+                self.label.unwrap_or(self.tooltip),
+            )
+        });
         let response = if self.enabled {
             response.on_hover_text(self.tooltip)
         } else {

@@ -9,13 +9,13 @@ use crate::script::ScriptDocument;
 use crate::settings::{Appearance, MouseInput, Point, WheelNotches};
 use crate::voice::ScriptWords;
 
-use super::layout::{Content, Placed, ScriptLayout, TextStyle};
+use super::layout::{Content, LINE_HEIGHT, Placed, ScriptLayout, TextStyle};
 use super::theme;
 
 /// The Reading line sits this far down the Prompter.
 pub(super) const MARGIN: f32 = 32.0;
 /// Room left at the top for the title bar, so the share badge sits under it.
-const TOP_INSET: f32 = 40.0;
+const TOP_INSET: f32 = 52.0;
 
 /// Something the presenter did in the Prompter window.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,9 +131,17 @@ impl Stage {
         if appearance.mirror {
             shapes = mirrored(ui.ctx(), shapes, clip);
         }
+        // Behind the text, so it lights the line being read without crossing it out.
+        let height = layout
+            .line_height_at(view.reading.offset())
+            .unwrap_or(font_size * LINE_HEIGHT);
+        // Eased, so the band doesn't jump between a heading and the text under it.
+        let height =
+            ui.ctx()
+                .animate_value_with_time(egui::Id::unique("reading-band-height"), height, 0.25);
+        paint_reading_line(ui.painter(), rect, line_y, height);
         ui.painter().with_clip_rect(clip).extend(shapes);
 
-        paint_reading_line(ui.painter(), rect, line_y);
         if let Some(text) = view.share_badge {
             paint_share_badge(ui.painter(), rect, text);
         }
@@ -193,8 +201,8 @@ fn paint_share_badge(painter: &egui::Painter, rect: egui::Rect, text: &str) {
         egui::FontId::proportional(13.0),
         egui::Color32::from_rgb(40, 20, 0),
     );
-    let badge = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(6.0, 3.0));
-    painter.rect_filled(badge, 4.0, egui::Color32::from_rgb(250, 200, 90));
+    let badge = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(9.0, 4.0));
+    painter.rect_filled(badge, 11.0, egui::Color32::from_rgb(250, 200, 90));
     painter.galley(at, galley, egui::Color32::PLACEHOLDER);
 }
 
@@ -316,20 +324,18 @@ fn mirrored(ctx: &egui::Context, shapes: Vec<egui::Shape>, clip: egui::Rect) -> 
         .collect()
 }
 
-fn paint_reading_line(painter: &egui::Painter, rect: egui::Rect, line_y: f32) {
-    let stroke = egui::Stroke::new(2.0, theme::ACCENT);
-    painter.hline(rect.x_range(), line_y, stroke);
-    let tip = egui::pos2(rect.left() + MARGIN * 0.75, line_y);
-    let arrow = vec![
-        tip,
-        tip + egui::vec2(-12.0, -8.0),
-        tip + egui::vec2(-12.0, 8.0),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        arrow,
-        theme::ACCENT,
-        egui::Stroke::NONE,
-    ));
+/// The Reading line: a soft band behind the line being read, with a bright tab at its left.
+fn paint_reading_line(painter: &egui::Painter, rect: egui::Rect, line_y: f32, height: f32) {
+    let band = egui::Rect::from_x_y_ranges(
+        rect.left() + 10.0..=rect.right() - 10.0,
+        line_y - 4.0..=line_y + height + 4.0,
+    );
+    painter.rect_filled(band, 10.0, theme::ACCENT.gamma_multiply(0.16));
+    let tab = egui::Rect::from_min_max(
+        band.min + egui::vec2(6.0, 7.0),
+        egui::pos2(band.left() + 10.0, band.bottom() - 7.0),
+    );
+    painter.rect_filled(tab, 2.0, theme::ACCENT);
 }
 
 fn paint_countdown(painter: &egui::Painter, rect: egui::Rect, seconds: u32) {

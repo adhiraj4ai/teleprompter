@@ -95,6 +95,16 @@ impl ScriptLayout {
         }
     }
 
+    /// How tall the line of text at scroll `offset` is: headings are taller than the rest.
+    /// `None` when that spot isn't text.
+    pub fn line_height_at(&self, offset: f32) -> Option<f32> {
+        let item = self.items.iter().rev().find(|i| i.top <= offset + 0.5)?;
+        match &item.content {
+            Content::Text(galley) => galley.rows.first().map(|row| row.rect().height()),
+            _ => None,
+        }
+    }
+
     /// Jump targets: every laid-out item is a paragraph stop, every heading a Section stop.
     pub fn anchors(&self, blocks: &[Block]) -> Anchors {
         let paragraphs = self.items.iter().map(|item| item.top).collect();
@@ -142,6 +152,9 @@ struct LayoutBuilder<'a> {
     seen: usize,
 }
 
+/// Height of a line of text, as a multiple of its size: roomy enough to read from afar.
+pub(super) const LINE_HEIGHT: f32 = 1.4;
+
 /// How much of its colour already-said text keeps.
 const SAID_STRENGTH: f32 = 0.38;
 
@@ -161,7 +174,7 @@ fn said_boundary(text: &str, said: usize) -> Option<usize> {
 
 impl LayoutBuilder<'_> {
     fn gap(&self) -> f32 {
-        self.style.font_size * 0.6
+        self.style.font_size * 0.75
     }
 
     fn indent_step(&self) -> f32 {
@@ -343,6 +356,8 @@ impl LayoutBuilder<'_> {
         egui::TextFormat {
             font_id,
             color,
+            line_height: Some(size * LINE_HEIGHT),
+            valign: egui::Align::Center,
             strikethrough: if style.strikethrough {
                 line
             } else {
