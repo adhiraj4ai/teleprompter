@@ -293,9 +293,14 @@ impl Player {
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 let rect = ui.max_rect();
                 let [r, g, b, a] = view.appearance.background_rgba();
+                let radius = if self.presenting {
+                    PRESENT_RADIUS
+                } else {
+                    10.0
+                };
                 ui.painter().rect_filled(
                     rect,
-                    10.0,
+                    radius,
                     egui::Color32::from_rgba_unmultiplied(r, g, b, a),
                 );
 
@@ -399,7 +404,7 @@ impl Player {
                 );
                 if live > 0.0 {
                     let now = ui.input(|i| i.time);
-                    paint_running_glow(ui.painter(), rect, live * glow_pulse(now));
+                    paint_running_glow(ui.painter(), rect, radius, live * glow_pulse(now));
                     if view.reading.is_animating() {
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(33));
@@ -407,7 +412,7 @@ impl Player {
                 }
                 if self.presenting {
                     // Whatever the controls aren't covering, a hairline shows the way.
-                    progress_hairline(ui, rect, 1.0 - alpha, &view);
+                    progress_hairline(ui, rect, 1.0 - alpha, radius, &view);
                 }
                 if alpha > 0.0 {
                     self.title_bar(ui, rect, alpha, &view, &mut out);
@@ -654,6 +659,20 @@ impl Player {
             }
         }
 
+        if self.presenting {
+            // No window chrome: a small grabber says the window can be moved by its top.
+            let grab = egui::Rect::from_center_size(
+                egui::pos2(bar.center().x, bar.top() + 9.0),
+                egui::vec2(36.0, 4.0),
+            );
+            let lift = if drag.hovered() { 90.0 } else { 46.0 };
+            ui.painter().rect_filled(
+                grab,
+                2.0,
+                egui::Color32::from_white_alpha((lift * alpha) as u8),
+            );
+            return;
+        }
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(bar.shrink2(egui::vec2(10.0, 6.0)))
@@ -686,11 +705,6 @@ impl Player {
             None => {}
         }
         ui.add_space(super::traffic_lights::WIDTH - 10.0);
-        if self.presenting {
-            // Just the window buttons: the title, topics, Script and Settings wait outside.
-            return;
-        }
-
         // Room for the logo, which is drawn on its own so it stays when the strip fades.
         if super::brand::logo_rect(window_rect, TITLE_HEIGHT, 0.0).is_some() {
             ui.add_space(super::brand::LOGO_SIZE + 4.0);
@@ -1136,14 +1150,14 @@ fn glow_pulse(now: f64) -> f32 {
 const GLOW_PERIOD_SECS: f64 = 3.0;
 
 /// A soft orange glow just inside the window's edge: a few strokes, fading inwards.
-fn paint_running_glow(painter: &egui::Painter, rect: egui::Rect, strength: f32) {
+fn paint_running_glow(painter: &egui::Painter, rect: egui::Rect, radius: f32, strength: f32) {
     const LAYERS: u8 = 6;
     for layer in 0..LAYERS {
         let falloff = 1.0 - f32::from(layer) / f32::from(LAYERS);
         let inset = 1.0 + f32::from(layer) * 1.5;
         painter.rect_stroke(
             rect.shrink(inset),
-            (10.0 - inset).max(2.0),
+            (radius - inset).max(2.0),
             egui::Stroke::new(
                 1.6,
                 theme::ACCENT.gamma_multiply(0.75 * strength * falloff * falloff),
@@ -1158,7 +1172,14 @@ const TOPICS_PANEL_WIDTH: f32 = 200.0;
 /// How close to the left edge the pointer brings out the topics in Presentation mode.
 const TOPICS_EDGE: f32 = 28.0;
 /// Height of the slim control strip used in presentation mode.
-const COMPACT_HEIGHT: f32 = 62.0;
+const COMPACT_HEIGHT: f32 = 84.0;
+/// Height of the floating control pill, and the gap kept under and beside it.
+const PILL_BAR_HEIGHT: f32 = 58.0;
+const PILL_MARGIN: f32 = 14.0;
+/// Widest the floating pill grows, so it stays a dock and not a bar.
+const PILL_MAX_WIDTH: f32 = 680.0;
+/// Corner radius of the window while presenting.
+const PRESENT_RADIUS: f32 = 18.0;
 const TIME_LABEL: f32 = 56.0;
 
 /// A thin line along the bottom edge showing how far through the Script the presenter is.
@@ -1166,6 +1187,7 @@ fn progress_hairline<Next>(
     ui: &egui::Ui,
     window_rect: egui::Rect,
     opacity: f32,
+    radius: f32,
     view: &PlayerView<'_, Next>,
 ) {
     if opacity <= 0.0 {
@@ -1174,8 +1196,8 @@ fn progress_hairline<Next>(
     let fraction = view.reading.progress(view.end_offset).clamp(0.0, 1.0);
     let y = window_rect.bottom() - 2.0;
     let line = egui::Rect::from_min_max(
-        egui::pos2(window_rect.left() + 10.0, y),
-        egui::pos2(window_rect.right() - 10.0, y + 2.0),
+        egui::pos2(window_rect.left() + radius, y),
+        egui::pos2(window_rect.right() - radius, y + 2.0),
     );
     let painter = ui.painter();
     painter.rect_filled(
@@ -1199,14 +1221,18 @@ fn compact_bar<Next>(
     view: &PlayerView<'_, Next>,
     actions: &mut Vec<EditorAction>,
 ) -> bool {
-    let bar = egui::Rect::from_min_max(
-        egui::pos2(window_rect.left(), window_rect.bottom() - COMPACT_HEIGHT),
-        window_rect.right_bottom(),
+    let width = (window_rect.width() - 2.0 * PILL_MARGIN).min(PILL_MAX_WIDTH);
+    let bar = egui::Rect::from_center_size(
+        egui::pos2(
+            window_rect.center().x,
+            window_rect.bottom() - PILL_MARGIN - PILL_BAR_HEIGHT / 2.0,
+        ),
+        egui::vec2(width, PILL_BAR_HEIGHT),
     );
     ui.interact(bar, ui.scope_id().with("compact-bg"), egui::Sense::click());
     let inner = egui::Rect::from_min_max(
-        bar.min + egui::vec2(BAR_INSET, 6.0),
-        bar.max - egui::vec2(BAR_INSET, 6.0),
+        bar.min + egui::vec2(16.0, 4.0),
+        bar.max - egui::vec2(16.0, 8.0),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -1214,15 +1240,38 @@ fn compact_bar<Next>(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     child.multiply_opacity(alpha);
-    child.painter().rect_filled(
+    let pill = f32::from(PILL_BAR_HEIGHT as u8 / 2);
+    let painter = child.painter();
+    painter.add(
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 24,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(110),
+        }
+        .as_shape(bar, pill),
+    );
+    painter.rect_filled(bar, pill, theme::BAR_FILL);
+    painter.rect_stroke(
         bar,
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: 10,
-            se: 10,
-        },
-        theme::BAR_FILL,
+        pill,
+        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(30)),
+        egui::StrokeKind::Inside,
+    );
+    // How far through the Script: a thin line along the pill's lower edge.
+    let track = egui::Rect::from_min_max(
+        egui::pos2(bar.left() + 30.0, bar.bottom() - 7.0),
+        egui::pos2(bar.right() - 30.0, bar.bottom() - 5.0),
+    );
+    let fraction = view.reading.progress(view.end_offset).clamp(0.0, 1.0);
+    painter.rect_filled(track, 1.0, egui::Color32::from_white_alpha(28));
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            track.min,
+            egui::pos2(track.left() + track.width() * fraction, track.bottom()),
+        ),
+        1.0,
+        theme::ACCENT,
     );
     let ui = &mut child;
     let reading = view.reading;
