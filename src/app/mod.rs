@@ -373,7 +373,16 @@ impl LecternApp {
             autosave: launch.autosave,
             autosave_timer: Debounce::default(),
             hide_from_shares: launch.hide_from_shares,
-            voice: VoiceControl::new(voice, downloads, launch.voice_model),
+            voice: VoiceControl::new(
+                voice,
+                downloads,
+                launch.voice_model.map(|path| {
+                    crate::voice::models::relocated(
+                        &path,
+                        crate::voice::models::models_dir().as_deref(),
+                    )
+                }),
+            ),
         }
     }
 

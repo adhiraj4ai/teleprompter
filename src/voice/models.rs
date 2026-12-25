@@ -114,6 +114,21 @@ pub fn models_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "Lectern").map(|dirs| dirs.data_dir().join("models"))
 }
 
+/// Where a remembered model file really is. A path saved before the app moved folders
+/// (it was called Teleprompter) points at a file that's gone, but the same model is
+/// usually in `dir` now.
+pub fn relocated(path: &Path, dir: Option<&Path>) -> PathBuf {
+    if path.exists() {
+        return path.to_owned();
+    }
+    match (SpeechModel::from_path(path), dir) {
+        (Some(model), Some(dir)) if dir.join(model.file_name()).is_file() => {
+            dir.join(model.file_name())
+        }
+        _ => path.to_owned(),
+    }
+}
+
 #[cfg(feature = "voice")]
 pub use network::BackgroundDownloads;
 
@@ -319,6 +334,23 @@ mod network {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_model_saved_under_the_old_folder_is_found_in_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ggml-base.en.bin"), "x").unwrap();
+        let old = Path::new("/gone/Teleprompter/models/ggml-base.en.bin");
+        assert_eq!(
+            relocated(old, Some(dir.path())),
+            dir.path().join("ggml-base.en.bin")
+        );
+        // Not ours, or not there: left alone.
+        let other = Path::new("/gone/custom.bin");
+        assert_eq!(relocated(other, Some(dir.path())), other);
+        assert_eq!(relocated(old, None), old);
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(relocated(old, Some(empty.path())), old);
+    }
+
     use super::*;
 
     #[test]

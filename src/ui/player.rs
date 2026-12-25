@@ -293,11 +293,7 @@ impl Player {
             egui::CentralPanel::no_frame().show(ui, |ui| {
                 let rect = ui.max_rect();
                 let [r, g, b, a] = view.appearance.background_rgba();
-                let radius = if self.presenting {
-                    PRESENT_RADIUS
-                } else {
-                    10.0
-                };
+                let radius = WINDOW_RADIUS;
                 ui.painter().rect_filled(
                     rect,
                     radius,
@@ -410,6 +406,12 @@ impl Player {
                             .request_repaint_after(std::time::Duration::from_millis(33));
                     }
                 }
+                ui.painter().rect_stroke(
+                    rect,
+                    radius,
+                    egui::Stroke::new(1.0, egui::Color32::from_white_alpha(22)),
+                    egui::StrokeKind::Inside,
+                );
                 if self.presenting {
                     // Whatever the controls aren't covering, a hairline shows the way.
                     progress_hairline(ui, rect, 1.0 - alpha, radius, &view);
@@ -682,8 +684,8 @@ impl Player {
         child.painter().rect_filled(
             bar,
             egui::CornerRadius {
-                nw: 10,
-                ne: 10,
+                nw: WINDOW_RADIUS as u8,
+                ne: WINDOW_RADIUS as u8,
                 sw: 0,
                 se: 0,
             },
@@ -1035,8 +1037,8 @@ fn control_bar<Next>(
         egui::CornerRadius {
             nw: 0,
             ne: 0,
-            sw: 10,
-            se: 10,
+            sw: WINDOW_RADIUS as u8,
+            se: WINDOW_RADIUS as u8,
         },
         theme::BAR_FILL,
     );
@@ -1178,8 +1180,8 @@ const PILL_BAR_HEIGHT: f32 = 58.0;
 const PILL_MARGIN: f32 = 14.0;
 /// Widest the floating pill grows, so it stays a dock and not a bar.
 const PILL_MAX_WIDTH: f32 = 680.0;
-/// Corner radius of the window while presenting.
-const PRESENT_RADIUS: f32 = 18.0;
+/// Corner radius of the window.
+const WINDOW_RADIUS: f32 = 18.0;
 const TIME_LABEL: f32 = 56.0;
 
 /// A thin line along the bottom edge showing how far through the Script the presenter is.
@@ -1717,8 +1719,8 @@ fn popup_viewport(title: &str, size: [f32; 2], min_size: [f32; 2]) -> egui::View
 /// The solid title strip of a pop-up window; dragging it moves the window.
 fn popup_title_bar(ui: &mut egui::Ui, title: &str) {
     let frame = egui::Frame::new()
-        .fill(theme::POPUP_TITLE_FILL)
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(14)));
+        .fill(theme::POPUP_FILL)
+        .stroke(egui::Stroke::NONE);
     egui::Panel::top(ui.scope_id().with("popup-title"))
         .exact_size(POPUP_TITLE_HEIGHT)
         .resizable(false)
@@ -1738,8 +1740,8 @@ fn popup_title_bar(ui: &mut egui::Ui, title: &str) {
                 label_at,
                 egui::Align2::LEFT_CENTER,
                 title,
-                egui::FontId::proportional(13.5),
-                egui::Color32::from_gray(225),
+                egui::FontId::proportional(14.0),
+                egui::Color32::from_gray(235),
             );
         });
 }
