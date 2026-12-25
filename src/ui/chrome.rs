@@ -53,8 +53,6 @@ impl ChromeFade {
 pub struct ControlGroups {
     /// Back / forward a paragraph, in the centre group.
     pub paragraphs: bool,
-    /// Transparency and font size, in the right group.
-    pub look: bool,
     /// The "Speed 5" readout, in the left group.
     pub speed_label: bool,
 }
@@ -62,7 +60,6 @@ pub struct ControlGroups {
 impl ControlGroups {
     pub const ALL: Self = Self {
         paragraphs: true,
-        look: true,
         speed_label: true,
     };
 }
@@ -80,18 +77,14 @@ pub struct GroupWidths {
 
 /// Picks the controls that fit a row `row_width` wide with the centre group exactly in
 /// the middle and `gap` kept clear beside it. Optional controls drop in this order until
-/// both side groups fit beside the centre: look, then the speed readout, then the
-/// paragraph steps (which narrows the centre itself).
+/// both side groups fit beside the centre: the speed readout, then the paragraph steps
+/// (which narrows the centre itself).
 pub fn fit_groups(
     row_width: f32,
     gap: f32,
     widths: impl Fn(ControlGroups) -> GroupWidths,
 ) -> ControlGroups {
-    let drops: [fn(&mut ControlGroups); 3] = [
-        |g| g.look = false,
-        |g| g.speed_label = false,
-        |g| g.paragraphs = false,
-    ];
+    let drops: [fn(&mut ControlGroups); 2] = [|g| g.speed_label = false, |g| g.paragraphs = false];
     let mut groups = ControlGroups::ALL;
     for drop in drops {
         if fits(row_width, gap, widths(groups)) {
@@ -108,7 +101,7 @@ fn fits(row_width: f32, gap: f32, widths: GroupWidths) -> bool {
 }
 
 /// The three parts of the control bar's lower row, as x ranges: speed on the left, the
-/// play controls in the middle and the look controls on the right.
+/// play controls in the middle and Countdown and the tune button on the right.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowZones {
     pub left: (f32, f32),
@@ -230,12 +223,12 @@ mod tests {
         assert_eq!(fade.fades_in(100.0, true, SCRIPT), None);
     }
 
-    /// Widths like the real bar's: look is the widest optional group.
+    /// Widths like the real bar's.
     fn sample_widths(g: ControlGroups) -> GroupWidths {
         GroupWidths {
             left: 160.0 + if g.speed_label { 70.0 } else { 0.0 },
             centre: 140.0 + if g.paragraphs { 76.0 } else { 0.0 },
-            right: 150.0 + if g.look { 230.0 } else { 0.0 },
+            right: 150.0,
             anchor: (140.0 + if g.paragraphs { 76.0 } else { 0.0 }) / 2.0,
         }
     }
@@ -247,15 +240,12 @@ mod tests {
 
     #[test]
     fn side_groups_that_would_overlap_the_centre_drop_in_order() {
-        // Look goes first...
-        let g = fit_groups(900.0, 16.0, sample_widths);
-        assert!(!g.look && g.speed_label && g.paragraphs);
-        // ...then the speed readout...
+        // The speed readout goes first...
         let g = fit_groups(640.0, 16.0, sample_widths);
-        assert!(!g.look && !g.speed_label && g.paragraphs);
+        assert!(!g.speed_label && g.paragraphs);
         // ...then the paragraph steps.
         let g = fit_groups(520.0, 16.0, sample_widths);
-        assert!(!g.look && !g.speed_label && !g.paragraphs);
+        assert!(!g.speed_label && !g.paragraphs);
         // Nothing left to drop: the smallest set, even if it still doesn't fit.
         assert_eq!(fit_groups(100.0, 16.0, sample_widths), g);
     }

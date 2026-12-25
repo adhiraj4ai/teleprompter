@@ -19,7 +19,7 @@ use super::chrome::{
     format_duration, row_zones, topic_state,
 };
 use super::editor::{self, EditorAction, PendingChoice, ShareView};
-use super::icons::{self, Icon};
+use super::icons::Icon;
 use super::menu_bar::MenuCommand;
 use super::notices::Notices;
 use super::prompter::{PrompterEvent, PrompterOutput, PrompterView, Stage};
@@ -27,11 +27,14 @@ use super::settings_panel::{self, SettingsTab, SettingsView};
 use super::theme::{self, ACCENT};
 use super::voice::{self, VoiceView};
 use super::widgets::{
-    self, ICON_BUTTON, ICON_GLYPH, IconButton, PLAY_BUTTON, PillToggle, PlayButton, ThinSlider,
+    self, ICON_BUTTON, IconButton, PLAY_BUTTON, PillToggle, PlayButton, ThinSlider,
 };
 
 const TITLE_HEIGHT: f32 = 40.0;
 const CONTROLS_HEIGHT: f32 = 86.0;
+/// The control dock floats this far from the window's edges.
+const DOCK_MARGIN: f32 = 12.0;
+const DOCK_RADIUS: f32 = 24.0;
 const TOPICS_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(12, 13, 18, 195);
 const GRIP_SIZE: f32 = 16.0;
 /// The window's size on first launch: a strip under the webcam.
@@ -276,7 +279,8 @@ impl Player {
 
         if view.visible {
             let now = ctx.input(|i| i.time);
-            if user_active(&ctx) {
+            // The tune panel is part of the controls: they stay while it's open.
+            if user_active(&ctx) || egui::Popup::is_any_open(&ctx) {
                 self.fade.note_activity(now);
             }
             let playing = view.reading.is_animating();
@@ -371,7 +375,7 @@ impl Player {
                     let bar_height = if self.presenting {
                         COMPACT_HEIGHT
                     } else {
-                        CONTROLS_HEIGHT
+                        CONTROLS_HEIGHT + DOCK_MARGIN
                     };
                     let topics_rect = egui::Rect::from_min_max(
                         // Below the logo even when the title strip has faded.
@@ -1017,8 +1021,14 @@ fn control_bar<Next>(
     actions: &mut Vec<EditorAction>,
 ) {
     let bar = egui::Rect::from_min_max(
-        egui::pos2(window_rect.left(), window_rect.bottom() - CONTROLS_HEIGHT),
-        window_rect.right_bottom(),
+        egui::pos2(
+            window_rect.left() + DOCK_MARGIN,
+            window_rect.bottom() - DOCK_MARGIN - CONTROLS_HEIGHT,
+        ),
+        egui::pos2(
+            window_rect.right() - DOCK_MARGIN,
+            window_rect.bottom() - DOCK_MARGIN,
+        ),
     );
     // Swallow clicks on the bar's background so they don't reach the Prompter.
     ui.interact(bar, ui.scope_id().with("controls-bg"), egui::Sense::click());
@@ -1032,15 +1042,22 @@ fn control_bar<Next>(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     child.multiply_opacity(alpha);
-    child.painter().rect_filled(
+    let painter = child.painter();
+    painter.add(
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 24,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(110),
+        }
+        .as_shape(bar, DOCK_RADIUS),
+    );
+    painter.rect_filled(bar, DOCK_RADIUS, theme::BAR_FILL);
+    painter.rect_stroke(
         bar,
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: WINDOW_RADIUS as u8,
-            se: WINDOW_RADIUS as u8,
-        },
-        theme::BAR_FILL,
+        DOCK_RADIUS,
+        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(30)),
+        egui::StrokeKind::Inside,
     );
     let ui = &mut child;
     let reading = view.reading;
@@ -1136,11 +1153,8 @@ fn control_bar<Next>(
         zones.right,
         egui::Layout::right_to_left(egui::Align::Center),
     );
-    toggles(&mut right, view, actions);
-    if groups.look {
-        widgets::divider(&mut right, DIVIDER);
-        look(&mut right, view.appearance, actions);
-    }
+    tune_button(&mut right, view.appearance, actions);
+    countdown_pill(&mut right, reading, actions);
 }
 
 /// How bright the running glow is at `now` seconds: a slow breath between 60% and 100%.
@@ -1279,7 +1293,6 @@ fn compact_bar<Next>(
     let reading = view.reading;
     let groups = ControlGroups {
         paragraphs: false,
-        look: false,
         speed_label: false,
     };
     let full = group_widths(groups);
@@ -1352,14 +1365,17 @@ fn compact_bar<Next>(
 
 /// Side padding of the control bar, equal on both sides so the row's middle is the
 /// window's middle.
-const BAR_INSET: f32 = 20.0;
+const BAR_INSET: f32 = 16.0;
 /// Gap kept clear on each side of the centred play controls.
 const ROW_GAP: f32 = 14.0;
 const CONTROL_SPACING: f32 = 6.0;
 const DIVIDER: f32 = 12.0;
-const SPEED_SLIDER: f32 = 90.0;
+const SPEED_SLIDER: f32 = 84.0;
 const SPEED_LABEL: f32 = 64.0;
-const TRANSPARENCY_SLIDER: f32 = 58.0;
+const TRANSPARENCY_SLIDER: f32 = 90.0;
+const PERCENT_LABEL: f32 = 38.0;
+/// Width of the panel the tune button opens.
+const TUNE_WIDTH: f32 = 250.0;
 const FONT_LABEL: f32 = 26.0;
 const PILL_WIDTH: f32 = 56.0;
 
@@ -1384,17 +1400,7 @@ fn group_widths(groups: ControlGroups) -> GroupWidths {
     centre.push(PLAY_BUTTON);
     centre.extend(vec![ICON_BUTTON; after as usize]);
     let anchor = before * (ICON_BUTTON + CONTROL_SPACING) + PLAY_BUTTON / 2.0;
-    let mut right = vec![PILL_WIDTH, PILL_WIDTH];
-    if groups.look {
-        right.extend([
-            DIVIDER,
-            ICON_BUTTON,
-            FONT_LABEL,
-            ICON_BUTTON,
-            ICON_GLYPH,
-            TRANSPARENCY_SLIDER,
-        ]);
-    }
+    let right = [PILL_WIDTH, ICON_BUTTON];
     GroupWidths {
         left: row_width(&left),
         centre: row_width(&centre),
@@ -1454,68 +1460,88 @@ fn speed(ui: &mut egui::Ui, reading: &Reading, label: bool, actions: &mut Vec<Ed
     }
 }
 
-/// Transparency and font size, right in the bar (laid out right to left).
-fn look(ui: &mut egui::Ui, appearance: &Appearance, actions: &mut Vec<EditorAction>) {
-    if ui
-        .add(IconButton::new(Icon::Plus, "Larger text (⌘+)"))
-        .clicked()
-    {
-        actions.push(EditorAction::FontLarger);
-    }
-    fixed_label(
-        ui,
-        FONT_LABEL,
-        &format!("{:.0}", appearance.font_size.points()),
-    )
-    .on_hover_text("Font size (⌘0 resets)");
-    if ui
-        .add(IconButton::new(Icon::Minus, "Smaller text (⌘−)"))
-        .clicked()
-    {
-        actions.push(EditorAction::FontSmaller);
-    }
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ICON_GLYPH, ICON_BUTTON), egui::Sense::hover());
-    let glyph = egui::Rect::from_center_size(rect.center(), egui::vec2(ICON_GLYPH, ICON_GLYPH));
-    icons::paint(
-        ui.painter(),
-        Icon::Transparency,
-        glyph,
-        egui::Color32::from_white_alpha(170),
-    );
-    let mut percent = appearance.transparency * 100.0;
-    let tip = format!("Transparency {percent:.0}%: how much of the screen behind shows through");
-    if ui
-        .add(ThinSlider::new(
+/// The button that opens the look of the text: size, transparency and mirroring. They're
+/// set up once and then left alone, so they don't take room in the dock.
+fn tune_button(ui: &mut egui::Ui, appearance: &Appearance, actions: &mut Vec<EditorAction>) {
+    let button = ui.add(IconButton::new(
+        Icon::Tune,
+        "Text size, transparency and mirroring",
+    ));
+    egui::Popup::menu(&button)
+        .align(egui::RectAlign::TOP_END)
+        // Clear of the dock, so the scrub bar and time stay in view.
+        .gap(CONTROLS_HEIGHT - PLAY_BUTTON + 4.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(
+            egui::Frame::new()
+                .fill(theme::POPUP_FILL)
+                .corner_radius(16)
+                .inner_margin(egui::Margin::symmetric(16, 10))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(30))),
+        )
+        .show(|ui| tune_panel(ui, appearance, actions));
+}
+
+fn tune_panel(ui: &mut egui::Ui, appearance: &Appearance, actions: &mut Vec<EditorAction>) {
+    ui.set_width(TUNE_WIDTH);
+    let row = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(label).color(egui::Color32::from_gray(190)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = CONTROL_SPACING;
+                add(ui);
+            });
+        });
+    };
+    // Each row is laid out right to left.
+    row(ui, "Text size", &mut |ui| {
+        if ui
+            .add(IconButton::new(Icon::Plus, "Larger text (⌘+)"))
+            .clicked()
+        {
+            actions.push(EditorAction::FontLarger);
+        }
+        let points = format!("{:.0}", appearance.font_size.points());
+        fixed_label(ui, FONT_LABEL, &points).on_hover_text("Font size (⌘0 resets)");
+        if ui
+            .add(IconButton::new(Icon::Minus, "Smaller text (⌘−)"))
+            .clicked()
+        {
+            actions.push(EditorAction::FontSmaller);
+        }
+    });
+    row(ui, "Transparency", &mut |ui| {
+        let mut percent = appearance.transparency * 100.0;
+        fixed_label(ui, PERCENT_LABEL, &format!("{percent:.0}%"));
+        let slider = ThinSlider::new(
             &mut percent,
             0.0..=100.0,
             TRANSPARENCY_SLIDER,
-            &tip,
-        ))
-        .changed()
-    {
-        let mut edited = appearance.clone();
-        edited.set_transparency(percent / 100.0);
-        actions.push(EditorAction::SetAppearance(edited));
-    }
+            "How much of the screen behind shows through",
+        );
+        if ui.add(slider).changed() {
+            let mut edited = appearance.clone();
+            edited.set_transparency(percent / 100.0);
+            actions.push(EditorAction::SetAppearance(edited));
+        }
+    });
+    row(ui, "Mirror text", &mut |ui| {
+        let mut mirror = appearance.mirror;
+        let pill = PillToggle::new(
+            &mut mirror,
+            "Mirror",
+            "Mirror the text, for beam-splitter glass",
+            PILL_WIDTH,
+        );
+        if ui.add(pill).changed() {
+            let mut edited = appearance.clone();
+            edited.mirror = mirror;
+            actions.push(EditorAction::SetAppearance(edited));
+        }
+    });
 }
 
-/// Mirror and Countdown pills (laid out right to left).
-fn toggles<Next>(ui: &mut egui::Ui, view: &PlayerView<'_, Next>, actions: &mut Vec<EditorAction>) {
-    let appearance = view.appearance;
-    let reading = view.reading;
-    let mut mirror = appearance.mirror;
-    let pill = PillToggle::new(
-        &mut mirror,
-        "Mirror",
-        "Mirror the text, for beam-splitter glass",
-        PILL_WIDTH,
-    );
-    if ui.add(pill).changed() {
-        let mut edited = appearance.clone();
-        edited.mirror = mirror;
-        actions.push(EditorAction::SetAppearance(edited));
-    }
+fn countdown_pill(ui: &mut egui::Ui, reading: &Reading, actions: &mut Vec<EditorAction>) {
     let mut countdown = reading.countdown_enabled();
     let pill = PillToggle::new(
         &mut countdown,
@@ -1812,6 +1838,12 @@ fn resize_grip(ctx: &egui::Context) {
 
 /// Notices float under the title bar, where they can't be missed.
 fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool) {
+    // Toasts rise from just above whichever dock is showing.
+    let dock = if presenting {
+        COMPACT_HEIGHT
+    } else {
+        CONTROLS_HEIGHT + DOCK_MARGIN
+    };
     if notices.items().is_empty() {
         return;
     }
@@ -1824,28 +1856,79 @@ fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool)
     {
         return;
     }
+    notices.tick(ctx.input(|i| i.time));
     egui::Area::new(egui::Id::unique("notices"))
-        .anchor(
-            egui::Align2::CENTER_TOP,
-            egui::vec2(0.0, TITLE_HEIGHT + 8.0),
-        )
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -(dock + 10.0)))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgb(34, 36, 44))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(30)))
-                .show(ui, |ui| {
-                    ui.set_max_width(520.0);
-                    notices.show(ui);
-                });
+            ui.set_max_width(520.0);
+            notices.show(ui);
         });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tune panel opens from its button, stays while it's used, and closes on Escape
+    /// or a click anywhere else.
+    #[test]
+    fn the_tune_panel_closes_on_escape_or_a_click_outside() {
+        let ctx = egui::Context::default();
+        let appearance = Appearance::default();
+        let button = std::cell::Cell::new(egui::Pos2::ZERO);
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    DEFAULT_SIZE.into(),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(input, |ui| {
+                let at =
+                    egui::Rect::from_min_size(egui::pos2(900.0, 280.0), egui::vec2(32.0, 32.0));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+                tune_button(&mut child, &appearance, &mut actions);
+                button.set(at.center());
+            });
+            output.textures_delta.clear();
+        };
+        let click = |pos: egui::Pos2| {
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            frame(vec![]);
+        };
+        let open = || egui::Popup::is_any_open(&ctx);
+        frame(vec![]);
+        assert!(!open());
+        click(button.get());
+        assert!(open(), "the button opens it");
+        click(egui::pos2(800.0, 180.0));
+        assert!(open(), "using the panel keeps it");
+        click(egui::pos2(200.0, 100.0));
+        assert!(!open(), "a click outside closes it");
+        click(button.get());
+        assert!(open());
+        frame(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        frame(vec![]);
+        assert!(!open(), "Escape closes it");
+    }
 
     #[test]
     fn the_running_glow_breathes_but_never_goes_out() {
@@ -1913,20 +1996,19 @@ mod tests {
         // Voice, divider, −, slider, +, readout: five gaps.
         assert_eq!(
             all.left,
-            56.0 + 12.0 + 32.0 + 90.0 + 32.0 + 64.0 + 5.0 * 6.0
+            56.0 + 12.0 + 32.0 + 84.0 + 32.0 + 64.0 + 5.0 * 6.0
         );
         let fewest = group_widths(ControlGroups {
             paragraphs: false,
-            look: false,
             speed_label: false,
         });
         assert_eq!(fewest.centre, 44.0 + 3.0 * 32.0 + 3.0 * 6.0);
-        assert_eq!(fewest.right, 2.0 * 56.0 + 6.0);
+        assert_eq!(fewest.right, 56.0 + 32.0 + 6.0);
     }
 
     #[test]
     fn at_the_default_size_every_control_fits_with_play_centred() {
-        let row = DEFAULT_SIZE[0] - 2.0 * BAR_INSET;
+        let row = DEFAULT_SIZE[0] - 2.0 * (DOCK_MARGIN + BAR_INSET);
         let groups = fit_groups(row, ROW_GAP, group_widths);
         assert_eq!(groups, ControlGroups::ALL);
         let widths = group_widths(groups);

@@ -24,6 +24,8 @@ pub enum Icon {
     Script,
     Settings,
     Transparency,
+    /// Two sliders: the look of the text.
+    Tune,
     /// A new, blank page.
     NewFile,
     OpenFile,
@@ -115,6 +117,13 @@ pub fn paint(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         }
         Icon::Script => pencil(painter, c, s, color, stroke),
         Icon::Settings => gear(painter, c, s, color, stroke),
+        Icon::Tune => {
+            for (dy, knob) in [(-0.2, 0.16), (0.2, -0.16)] {
+                let y = c.y + s * dy;
+                painter.line_segment([pos2(c.x - s * 0.4, y), pos2(c.x + s * 0.4, y)], stroke);
+                painter.circle_filled(pos2(c.x + s * knob, y), s * 0.13, color);
+            }
+        }
         Icon::Transparency => {
             let r = s * 0.3;
             painter.add(Shape::convex_polygon(half_disc(c, r), color, Stroke::NONE));
@@ -278,7 +287,7 @@ fn gear(painter: &Painter, c: Pos2, s: f32, color: Color32, stroke: Stroke) {
 }
 
 /// Every icon, for tests and previews.
-pub const ALL: [Icon; 21] = [
+pub const ALL: [Icon; 22] = [
     Icon::Play,
     Icon::Pause,
     Icon::SkipToStart,
@@ -295,6 +304,7 @@ pub const ALL: [Icon; 21] = [
     Icon::Script,
     Icon::Settings,
     Icon::Transparency,
+    Icon::Tune,
     Icon::NewFile,
     Icon::OpenFile,
     Icon::Save,
