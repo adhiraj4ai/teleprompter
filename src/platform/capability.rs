@@ -86,7 +86,7 @@ impl ShareSafety {
             }
             ShareSafety::Off => {
                 "Hide from Screen Sharing is off, so anyone watching your shared screen or a \
-                 recording sees Teleprompter's windows, Script included. Turn it back on in \
+                 recording sees Lectern's windows, Script included. Turn it back on in \
                  Settings or the ☰ menu."
             }
         }

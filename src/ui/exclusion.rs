@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use eframe::egui;
 
 /// Whether windows should be kept out of shares: the presenter's setting, unless the
-/// development override (debug builds, `TELEPROMPTER_DEV_CAPTURABLE`) makes them
+/// development override (debug builds, `LECTERN_DEV_CAPTURABLE`) makes them
 /// capturable for screenshots.
 pub fn effective_protection(hide_from_shares: bool, dev_capturable: bool) -> bool {
     hide_from_shares && !dev_capturable
 }
 
 fn dev_capturable() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("TELEPROMPTER_DEV_CAPTURABLE").is_some()
+    cfg!(debug_assertions) && std::env::var_os("LECTERN_DEV_CAPTURABLE").is_some()
 }
 
 /// Sends `ContentProtected` to each viewport whenever its value should change.

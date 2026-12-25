@@ -2,14 +2,14 @@
 
 use eframe::egui;
 
-/// The Orange tile icon, rendered from `assets/icon/teleprompter.svg`.
+/// The Orange tile icon, rendered from `assets/icon/lectern.svg`.
 pub const ICON_PNG: &[u8] = include_bytes!("../../assets/icon/icon-512.png");
 
 /// The same icon cropped to its tile, without the icon grid's margin, for the corner logo.
 pub const LOGO_PNG: &[u8] = include_bytes!("../../assets/icon/logo-128.png");
 
 /// The URI the logo's texture is cached under, so it's decoded once.
-const ICON_URI: &str = "bytes://teleprompter-logo.png";
+const ICON_URI: &str = "bytes://lectern-logo.png";
 
 /// Size of the corner logo, in points.
 pub const LOGO_SIZE: f32 = 22.0;
@@ -31,7 +31,7 @@ pub fn icon_data() -> Option<egui::IconData> {
     })
 }
 
-/// The icon to give a window: none inside Teleprompter.app, where macOS shows the
+/// The icon to give a window: none inside Lectern.app, where macOS shows the
 /// bundle's icon best (setting one at run time puts it on a white plate), else the
 /// embedded one, so egui's default never shows.
 pub fn window_icon() -> Option<std::sync::Arc<egui::IconData>> {
@@ -43,7 +43,7 @@ pub fn window_icon() -> Option<std::sync::Arc<egui::IconData>> {
     Some(std::sync::Arc::new(icon))
 }
 
-/// Whether the app runs from inside a `.app` bundle (`…/Contents/MacOS/teleprompter`).
+/// Whether the app runs from inside a `.app` bundle (`…/Contents/MacOS/lectern`).
 pub fn running_from_bundle() -> bool {
     std::env::current_exe()
         .ok()
@@ -91,7 +91,7 @@ pub fn show_logo(ctx: &egui::Context, window: egui::Rect, title_height: f32, off
                     .tint(egui::Color32::WHITE.gamma_multiply(LOGO_OPACITY))
                     .sense(egui::Sense::hover()),
             )
-            .on_hover_text("Teleprompter");
+            .on_hover_text("Lectern");
         });
 }
 
@@ -142,10 +142,10 @@ mod tests {
     fn a_bundle_executable_is_recognised() {
         use std::path::Path;
         assert!(is_bundle_executable(Path::new(
-            "/Applications/Teleprompter.app/Contents/MacOS/teleprompter"
+            "/Applications/Lectern.app/Contents/MacOS/lectern"
         )));
         assert!(!is_bundle_executable(Path::new(
-            "/repo/target/release/teleprompter"
+            "/repo/target/release/lectern"
         )));
     }
 

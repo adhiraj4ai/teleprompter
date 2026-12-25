@@ -16,7 +16,7 @@ pub fn clicker_key(shift: bool, key: egui::Key) -> ClickerKey {
     }
 }
 
-/// Keys Teleprompter already uses without ⌘, from the menu bar's own table (the
+/// Keys Lectern already uses without ⌘, from the menu bar's own table (the
 /// Playback menu's plain keys), so a clicker key can't take one over.
 pub fn reserved() -> Vec<(ClickerKey, String)> {
     use super::menu_bar::{Entry, menus};
@@ -125,7 +125,7 @@ pub fn controls(ui: &mut egui::Ui, clicker: &Clicker, actions: &mut Vec<EditorAc
     ui.add_space(10.0);
     ui.separator();
     ui.strong("Presentation clicker");
-    ui.weak("Clicker buttons work while Teleprompter is the app in front.");
+    ui.weak("Clicker buttons work while Lectern is the app in front.");
     ui.add_space(4.0);
     let mut preset = clicker.preset;
     ui.horizontal(|ui| {

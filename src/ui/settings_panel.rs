@@ -284,7 +284,7 @@ fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorA
             .add(Switch::new(&mut resume, "Carry on when I come back"))
             .on_hover_text(
                 "After a pause from clicking outside, the Script moves again as soon as \
-                 Teleprompter has focus. A pause you made yourself stays paused.",
+                 Lectern has focus. A pause you made yourself stays paused.",
             );
         if switch.changed() {
             actions.push(EditorAction::SetResumeOnFocus(resume));
@@ -295,7 +295,7 @@ fn reading(ui: &mut egui::Ui, view: &SettingsView<'_>, actions: &mut Vec<EditorA
         egui::RichText::new(
             "Keys while the Prompter has focus: Space plays or pauses, ←/→ move a \
              paragraph, ⇧←/⇧→ a topic, Home goes to the top, ↑/↓ change speed, \
-             ⌘+/⌘− change the font size. From any app, the Focus Teleprompter \
+             ⌘+/⌘− change the font size. From any app, the Focus Lectern \
              hotkey (⌃⌥F unless changed under Hotkeys) brings it to the front.",
         )
         .weak(),
@@ -333,7 +333,7 @@ fn share(ui: &mut egui::Ui, share: ShareView, actions: &mut Vec<EditorAction>) {
     if ui
         .add(Switch::new(&mut hide, "Hide from screen sharing"))
         .on_hover_text(
-            "Keeps Teleprompter's windows out of screen shares and recordings. Turn it off \
+            "Keeps Lectern's windows out of screen shares and recordings. Turn it off \
              to show the Prompter to your audience on purpose.",
         )
         .changed()

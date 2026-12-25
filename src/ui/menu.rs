@@ -444,7 +444,7 @@ mod tests {
                     item(ui, MenuItem::new("New").shortcut(keys::NEW));
                     row = item(ui, MenuItem::new("Open…").shortcut(keys::OPEN)).rect;
                     separator(ui);
-                    item(ui, MenuItem::new("Quit Teleprompter").shortcut(keys::QUIT));
+                    item(ui, MenuItem::new("Quit Lectern").shortcut(keys::QUIT));
                 });
             });
             output.textures_delta.clear();

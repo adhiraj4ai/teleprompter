@@ -229,15 +229,15 @@ mod mac {
     fn native(item: NativeItem) -> PredefinedMenuItem {
         match item {
             NativeItem::About => PredefinedMenuItem::about(
-                Some("About Teleprompter"),
+                Some("About Lectern"),
                 Some(AboutMetadata {
-                    name: Some("Teleprompter".to_owned()),
+                    name: Some("Lectern".to_owned()),
                     version: Some(env!("CARGO_PKG_VERSION").to_owned()),
                     ..Default::default()
                 }),
             ),
             NativeItem::Services => PredefinedMenuItem::services(None),
-            NativeItem::Hide => PredefinedMenuItem::hide(Some("Hide Teleprompter")),
+            NativeItem::Hide => PredefinedMenuItem::hide(Some("Hide Lectern")),
             NativeItem::HideOthers => PredefinedMenuItem::hide_others(None),
             NativeItem::ShowAll => PredefinedMenuItem::show_all(None),
             NativeItem::Undo => PredefinedMenuItem::undo(None),

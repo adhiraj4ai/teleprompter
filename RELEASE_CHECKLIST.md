@@ -8,7 +8,7 @@ screen share, judge smoothness, or open a downloaded app the way a recipient doe
 - [ ] `Cargo.toml` version bumped and `cargo test` green on `main`.
 - [ ] Tag pushed: `git tag vYYYY.MM.N && git push origin vYYYY.MM.N`.
 - [ ] The **Release** workflow finished, and the GitHub release has the DMG and both zips:
-      `Teleprompter-vYYYY.MM.N-macos-universal.dmg`, `…-macos-universal.zip` and
+      `Lectern-vYYYY.MM.N-macos-universal.dmg`, `…-macos-universal.zip` and
       `…-windows-x64.zip`.
 
 ## 2. First launch from the downloaded zip
@@ -16,7 +16,7 @@ screen share, judge smoothness, or open a downloaded app the way a recipient doe
 On a machine (or user account) that has never run the app:
 
 - [ ] macOS: unzip, move to Applications, **Open Anyway** works as `docs/INSTALL.md` says.
-- [ ] macOS: `lipo -info Teleprompter.app/Contents/MacOS/teleprompter` lists `x86_64 arm64`.
+- [ ] macOS: `lipo -info Lectern.app/Contents/MacOS/lectern` lists `x86_64 arm64`.
 - [ ] Windows: unzip, **More info › Run anyway** works; no console window opens behind the app.
 - [ ] The first-launch screen-share tip appears once (macOS) and not again after relaunch.
 
