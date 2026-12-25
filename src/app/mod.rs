@@ -616,7 +616,12 @@ impl LecternApp {
                 self.reading.seek(offset, end_offset);
             }
         }
-        let deciding = matches!(self.pending, Some(PendingChoice::Resume { .. }));
+        let mut deciding = matches!(self.pending, Some(PendingChoice::Resume { .. }));
+        if deciding && (self.reading.is_animating() || self.reading.offset() > 0.0) {
+            // Started from here, or moved: that's a "no thanks" to resuming.
+            self.pending = None;
+            deciding = false;
+        }
         if let (Some(path), false) = (self.document.path(), deciding) {
             let section = self.anchors.section_at(self.reading.offset());
             self.state.set_section(path, section);
@@ -983,7 +988,7 @@ impl LecternApp {
             return;
         }
         if self.document.is_dirty() {
-            if self.pending.is_none() {
+            if matches!(self.pending, None | Some(PendingChoice::Resume { .. })) {
                 self.pending = Some(PendingChoice::ChangedOnDisk {
                     name: self.document.display_name(),
                 });

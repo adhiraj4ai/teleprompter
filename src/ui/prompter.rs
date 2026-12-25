@@ -116,9 +116,6 @@ impl Stage {
         self.last_words = output.words.clone();
 
         let line_y = reading_line_y(rect, appearance.placement.reading_line_fraction());
-        if view.document.blocks().is_empty() {
-            paint_empty_hint(ui.painter(), rect);
-        }
         let mut shapes = Vec::new();
         script_shapes(
             &mut shapes,
@@ -139,7 +136,9 @@ impl Stage {
         let height =
             ui.ctx()
                 .animate_value_with_time(egui::Id::unique("reading-band-height"), height, 0.25);
-        paint_reading_line(ui.painter(), rect, line_y, height);
+        if !view.document.blocks().is_empty() {
+            paint_reading_line(ui.painter(), rect, line_y, height);
+        }
         ui.painter().with_clip_rect(clip).extend(shapes);
 
         if let Some(text) = view.share_badge {
@@ -181,16 +180,6 @@ impl Stage {
 /// Where the Reading line sits in a Prompter of `rect`.
 pub fn reading_line_y(rect: egui::Rect, fraction: f32) -> f32 {
     rect.top() + rect.height() * fraction
-}
-
-fn paint_empty_hint(painter: &egui::Painter, rect: egui::Rect) {
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "Open a Script (⌘O), drop a .md or .txt file here,\nor click ✏ Script to type one.",
-        egui::FontId::proportional(18.0),
-        egui::Color32::from_white_alpha(150),
-    );
 }
 
 /// "May be visible in shares", in the top-left corner under the drag strip.

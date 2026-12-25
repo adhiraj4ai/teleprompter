@@ -3,6 +3,7 @@
 pub mod autosave;
 mod cue;
 mod document;
+pub mod edit;
 mod encoding;
 mod error;
 mod format;

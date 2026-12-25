@@ -176,7 +176,12 @@ impl Player {
             show_topics: !layout.topics_hidden,
             ..Self::default()
         };
-        player.script_place.remembered = layout.script_popup;
+        // A window never resized from the old, narrow default opens at the new one, which
+        // has room for the Preview beside the text.
+        player.script_place.remembered = layout.script_popup.filter(|frame| {
+            let Size { width, height } = frame.size;
+            (width, height) != (560.0, 480.0)
+        });
         player.settings_place.remembered = layout.settings_popup;
         player
     }
@@ -366,6 +371,14 @@ impl Player {
                 };
                 self.stage
                     .show(ui, stage_rect, &prompter, &mut out.prompter);
+                if view.document.blocks().is_empty() {
+                    let dock = dock_height(self.presenting);
+                    let clear = egui::Rect::from_min_max(
+                        stage_rect.min + egui::vec2(0.0, TITLE_HEIGHT),
+                        stage_rect.max - egui::vec2(0.0, dock),
+                    );
+                    editor::empty_stage(ui, clear, view.recent, &mut out.actions);
+                }
 
                 if self.presenting && show_topics && !extended {
                     // A sliver at the edge says the topics are there.
@@ -390,11 +403,7 @@ impl Player {
                     topics_rail(ui, rail_rect, &view, &mut out.actions);
                 }
                 if topics_visible {
-                    let bar_height = if self.presenting {
-                        COMPACT_HEIGHT
-                    } else {
-                        CONTROLS_HEIGHT + DOCK_MARGIN
-                    };
+                    let bar_height = dock_height(self.presenting);
                     let topics_rect = egui::Rect::from_min_max(
                         // Below the logo even when the title strip has faded.
                         egui::pos2(rect.left(), rect.top() + topics_top(rect, alpha)),
@@ -452,13 +461,19 @@ impl Player {
             }
 
             resize_grip(&ctx);
-            notices_overlay(&ctx, notices, self.presenting);
-            if !choice_in_script
-                && !choice_in_settings
-                && let Some(choice) = view.pending
-            {
-                editor::choice_dialog(&ctx, choice, &mut out.actions);
+            // Toasts and offers rise from just above the dock.
+            let mut above = dock_height(self.presenting) + 10.0;
+            match view.pending {
+                Some(PendingChoice::Resume { title, .. }) => {
+                    editor::resume_offer(&ctx, title, above, &mut out.actions);
+                    above += 48.0;
+                }
+                Some(choice) if !choice_in_script && !choice_in_settings => {
+                    editor::choice_dialog(&ctx, choice, &mut out.actions);
+                }
+                _ => {}
             }
+            notices_overlay(&ctx, notices, self.presenting, above);
         } else {
             // Keep reporting the last layout, so the Reading isn't clamped to nothing.
             let (end_offset, anchors) = self.stage.last_layout();
@@ -525,7 +540,7 @@ impl Player {
 
         if self.popups.script {
             let builder = self.script_place.builder(
-                popup_viewport("Script — Lectern", [560.0, 480.0], [380.0, 280.0])
+                popup_viewport("Script — Lectern", [940.0, 620.0], [420.0, 320.0])
                     .with_drag_and_drop(true)
                     .with_window_level(level),
             );
@@ -749,6 +764,7 @@ impl Player {
             let under_camera = view.appearance.placement == Placement::UnderCamera;
             editor::main_menu(ui, view.recent, view.share, under_camera, &mut out.actions);
         });
+        editor::quick_open(ui, view.recent, &mut out.actions);
         let topics = IconButton::new(Icon::Topics, "Topics: full list or slim rail (⌘T)")
             .selected(self.show_topics);
         if ui.add(topics).clicked() {
@@ -1936,13 +1952,17 @@ fn resize_grip(ctx: &egui::Context) {
 }
 
 /// Notices float under the title bar, where they can't be missed.
-fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool) {
-    // Toasts rise from just above whichever dock is showing.
-    let dock = if presenting {
+/// Room the controls take at the bottom of the window.
+fn dock_height(presenting: bool) -> f32 {
+    if presenting {
         COMPACT_HEIGHT
     } else {
         CONTROLS_HEIGHT + DOCK_MARGIN
-    };
+    }
+}
+
+/// Shows the notices as toasts, `above` points up from the window's bottom.
+fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool, above: f32) {
     if notices.items().is_empty() {
         return;
     }
@@ -1957,7 +1977,7 @@ fn notices_overlay(ctx: &egui::Context, notices: &mut Notices, presenting: bool)
     }
     notices.tick(ctx.input(|i| i.time));
     egui::Area::new(egui::Id::unique("notices"))
-        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -(dock + 10.0)))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -above))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             ui.set_max_width(520.0);

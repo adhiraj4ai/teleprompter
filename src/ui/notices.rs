@@ -41,7 +41,7 @@ fn opacity(notice: &Notice, now: f64) -> f32 {
 }
 
 /// A small cross, drawn rather than typed: the app's font has no such character.
-fn close_mark(ui: &mut egui::Ui) -> egui::Response {
+pub(super) fn close_mark(ui: &mut egui::Ui) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Dismiss"));

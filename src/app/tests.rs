@@ -585,6 +585,19 @@ fn resuming_moves_to_that_section_once_the_layout_is_known() {
 }
 
 #[test]
+fn starting_to_read_turns_the_resume_offer_down() {
+    let (_dir, mut app) = reopen_at_section(1);
+    let (end, anchors) = sectioned_layout();
+    app.apply_layout(end, anchors.clone());
+    assert!(app.pending().is_some());
+
+    app.handle(EditorAction::TogglePlay);
+    app.apply_layout(end, anchors);
+    assert!(app.pending().is_none());
+    assert_eq!(app.reading().offset(), 0.0);
+}
+
+#[test]
 fn starting_from_the_top_keeps_the_offset_and_the_position_is_not_overwritten_while_asking() {
     let (_dir, mut app) = reopen_at_section(1);
     let path = app.document().path().unwrap().to_owned();
