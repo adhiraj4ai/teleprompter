@@ -13,6 +13,7 @@ use super::layout::{ScriptLayout, TextStyle};
 use super::menu::{self, MenuItem, keys};
 use super::widgets::IconButton;
 use super::{fonts, prompter, theme};
+use crate::script::edit::{self, Format};
 use crate::script::{
     ScriptDocument, ScriptFormat, ScriptStats, SourceRun, SourceStyle, highlight_markdown, stats,
 };
@@ -141,7 +142,11 @@ pub struct ShareView {
     pub test_running: bool,
 }
 
-/// The Script pop-up: file buttons above a text editor.
+/// Narrower than this, the editor and the Preview take turns instead of sitting side by side.
+const SPLIT_WIDTH: f32 = 700.0;
+
+/// The Script pop-up: one row of file buttons, one of formatting, and the text with a live
+/// Preview beside it.
 pub fn script_popup(
     ui: &mut egui::Ui,
     document: &ScriptDocument,
@@ -151,31 +156,55 @@ pub fn script_popup(
     recent: &[PathBuf],
     actions: &mut Vec<EditorAction>,
 ) {
+    let markdown = document.format() == ScriptFormat::Markdown;
+    let ctx = ui.ctx().clone();
+    if markdown && ui.input_mut(|i| i.consume_shortcut(&keys::PREVIEW)) {
+        toggle_preview(&ctx);
+    }
+    let wide = ui.available_width() >= SPLIT_WIDTH;
+    // Side by side from the start when there's room; otherwise only when asked for.
+    let wanted = ctx.data(|d| d.get_temp::<bool>(preview_id()));
+    let preview = markdown && wanted.unwrap_or(wide);
+    ctx.data_mut(|d| d.insert_temp(preview_id().with("shown"), preview));
+
     ui.horizontal(|ui| {
-        let name = document.display_name();
-        let (text, tip, color) = if document.is_dirty() && autosave && document.path().is_some() {
-            (
-                format!("{name} · Saving…"),
-                "Saves by itself a moment after you stop typing",
-                ui.visuals().weak_text_color(),
-            )
-        } else if document.is_dirty() {
-            (
-                format!("● {name}"),
-                "Unsaved changes",
-                ui.visuals().warn_fg_color,
-            )
-        } else {
-            (name, "Saved", ui.visuals().weak_text_color())
-        };
-        ui.label(egui::RichText::new(text).strong().color(color))
-            .on_hover_text(tip);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        open_buttons(ui, recent, actions);
+        ui.add_space(6.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui
+                .add(IconButton::new(Icon::Save, "Save (⌘S)").label("Save"))
+                .clicked()
+            {
+                actions.push(EditorAction::Save);
+            }
+            if markdown {
+                let tip = match (preview, wide) {
+                    (true, true) => "Hide the Preview (⌘⇧P)",
+                    (true, false) => "Back to editing (⌘⇧P)",
+                    (false, _) => "Preview how it reads (⌘⇧P)",
+                };
+                if ui
+                    .add(IconButton::new(Icon::Preview, tip).selected(preview))
+                    .clicked()
+                {
+                    toggle_preview(ui.ctx());
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                document_status(ui, document, autosave);
+            });
+        });
     });
-    ui.add_space(2.0);
-    file_buttons(ui, recent, actions);
-    ui.add_space(4.0);
+    let writing = !preview || wide;
+    if writing {
+        ui.add_space(2.0);
+        format_bar(ui, markdown, buffer, actions);
+    }
+    ui.add_space(6.0);
     egui::Panel::bottom("script-stats")
-        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(6, 6)))
         .show_separator_line(false)
         .show(ui, |ui| {
             ui.label(
@@ -188,94 +217,232 @@ pub fn script_popup(
                  The time is at the current Scroll speed.",
             );
         });
-    let markdown = document.format() == ScriptFormat::Markdown;
-    let preview_id = preview_id();
-    let mut preview = markdown && ui.data(|d| d.get_temp::<bool>(preview_id).unwrap_or(false));
-    if preview {
-        markdown_preview(ui, document.blocks());
+
+    let area = ui.available_rect_before_wrap();
+    let (left, right) = if preview && wide {
+        area.split_left_right_at_fraction(0.5)
     } else {
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-                    let mut job = if markdown {
-                        markdown_job(ui, text.as_str())
-                    } else {
-                        plain_job(text.as_str(), fonts::current(ui.ctx()))
-                    };
-                    job.wrap.max_width = wrap;
-                    ui.fonts_mut(|fonts| fonts.layout_job(job))
-                };
-                let edit = egui::TextEdit::multiline(buffer)
-                    .hint_text(
-                        "Type or paste your Script here. ## headings start Topics; [PAUSE] is a Cue.",
-                    )
-                    .desired_width(f32::INFINITY)
-                    .lock_focus(true)
-                    .layouter(&mut layouter);
-                if ui.add_sized(ui.available_size(), edit).changed() {
-                    actions.push(EditorAction::TextChanged);
-                }
-            });
+        (area, area)
+    };
+    let mut scrolled_to = None;
+    if writing {
+        let mut pane = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("write")
+                .max_rect(left.shrink2(egui::vec2(4.0, 0.0))),
+        );
+        scrolled_to = text_pane(&mut pane, markdown, buffer, actions);
     }
-    if markdown {
-        // Floating Edit/Preview switch in the editor's top-right corner.
-        let corner = ui.min_rect().right_top() + egui::vec2(-8.0, 8.0);
-        egui::Area::new(preview_id.with("switch"))
-            .fixed_pos(corner)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                let tip = if preview {
-                    "Back to editing (⌘⇧P)"
-                } else {
-                    "Preview the rendered Script (⌘⇧P)"
-                };
-                let button = IconButton::new(Icon::Preview, tip)
-                    .label(if preview { "Edit" } else { "Preview" })
-                    .selected(preview);
-                if ui.add(button).clicked() {
-                    preview = !preview;
-                }
-            });
-        let shortcut = keys::PREVIEW;
-        if ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
-            preview = !preview;
+    if preview {
+        let mut pane = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("read")
+                .max_rect(right.shrink2(egui::vec2(4.0, 0.0))),
+        );
+        pane.painter()
+            .rect_filled(right, 12.0, egui::Color32::from_white_alpha(8));
+        markdown_preview(&mut pane, document.blocks(), scrolled_to);
+    }
+    ui.advance_cursor_after_rect(area);
+}
+
+/// The file's name, and whether it's saved.
+fn document_status(ui: &mut egui::Ui, document: &ScriptDocument, autosave: bool) {
+    let name = document.display_name();
+    let (text, tip, color) = if document.is_dirty() && autosave && document.path().is_some() {
+        (
+            format!("{name} · Saving…"),
+            "Saves by itself a moment after you stop typing".to_owned(),
+            ui.visuals().weak_text_color(),
+        )
+    } else if document.is_dirty() {
+        (
+            format!("● {name}"),
+            "Unsaved changes".to_owned(),
+            ui.visuals().warn_fg_color,
+        )
+    } else {
+        let tip = document.path().map_or_else(
+            || "Nothing to save yet".to_owned(),
+            |path| {
+                format!(
+                    "{}\nEdits made in other apps show up here by themselves.",
+                    path.display()
+                )
+            },
+        );
+        (name, tip, egui::Color32::from_gray(190))
+    };
+    ui.add(egui::Label::new(egui::RichText::new(text).color(color)).truncate())
+        .on_hover_text(tip);
+}
+
+fn editor_id() -> egui::Id {
+    egui::Id::unique("script-text")
+}
+
+/// Buttons that write the markup, so nobody has to know Markdown.
+fn format_bar(
+    ui: &mut egui::Ui,
+    markdown: bool,
+    buffer: &mut String,
+    actions: &mut Vec<EditorAction>,
+) {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut button = |ui: &mut egui::Ui, text: egui::RichText, tip: &str, format: Format| {
+            let button = egui::Button::new(text.size(13.0))
+                .corner_radius(8)
+                .min_size(egui::vec2(30.0, 26.0))
+                .stroke(egui::Stroke::NONE);
+            if ui.add(button).on_hover_text(tip).clicked() {
+                chosen = Some(format);
+            }
+        };
+        let text = |t: &str| egui::RichText::new(t).color(egui::Color32::from_gray(225));
+        if markdown {
+            button(ui, text("Title"), "A big heading (#)", Format::Heading(1));
+            button(
+                ui,
+                text("Topic"),
+                "A heading you can jump to (##)",
+                Format::Heading(2),
+            );
+            button(
+                ui,
+                text("B").family(fonts::family(ReadingFont::Hyperlegible, true, false)),
+                "Bold (⌘B)",
+                Format::Bold,
+            );
+            button(
+                ui,
+                text("I").family(fonts::family(ReadingFont::Hyperlegible, false, true)),
+                "Italic (⌘I)",
+                Format::Italic,
+            );
+            button(ui, text("• List"), "Bullet points", Format::Bullets);
         }
-        ui.data_mut(|d| d.insert_temp(preview_id, preview));
+        button(
+            ui,
+            text("Pause").color(theme::CUE),
+            "Drop in a [PAUSE] Cue: shown, never counted as a word",
+            Format::Pause,
+        );
+    });
+    if markdown {
+        ui.input_mut(|i| {
+            for (key, format) in [(Key::B, Format::Bold), (Key::I, Format::Italic)] {
+                if i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, key)) {
+                    chosen = Some(format);
+                }
+            }
+        });
+    }
+    if let Some(format) = chosen {
+        format_selection(ui.ctx(), buffer, format);
+        actions.push(EditorAction::TextChanged);
     }
 }
 
-/// Where the Script editor keeps whether it shows the Preview, so the menu bar can flip it.
+/// Applies `format` where the cursor is, and puts the cursor back so typing carries on.
+fn format_selection(ctx: &egui::Context, buffer: &mut String, format: Format) {
+    use egui::text::{CCursor, CCursorRange};
+    let id = editor_id();
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    // Never clicked in yet: add to the end.
+    let end = buffer.chars().count();
+    let selection = state.cursor.char_range().map_or(end..end, |range| {
+        let range = range.as_sorted_char_range();
+        range.start.0..range.end.0
+    });
+    let edited = edit::apply(buffer, selection, format);
+    *buffer = edited.text;
+    state.cursor.set_char_range(Some(CCursorRange::two(
+        CCursor::new(edited.selection.start),
+        CCursor::new(edited.selection.end),
+    )));
+    state.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
+/// The text being written. Returns how far down it's scrolled (0 to 1) when that changed.
+fn text_pane(
+    ui: &mut egui::Ui,
+    markdown: bool,
+    buffer: &mut String,
+    actions: &mut Vec<EditorAction>,
+) -> Option<f32> {
+    let output = egui::ScrollArea::vertical()
+        .id_salt("script-write")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                let mut job = if markdown {
+                    markdown_job(ui, text.as_str())
+                } else {
+                    plain_job(text.as_str(), fonts::current(ui.ctx()))
+                };
+                job.wrap.max_width = wrap;
+                ui.fonts_mut(|fonts| fonts.layout_job(job))
+            };
+            let edit = egui::TextEdit::multiline(buffer)
+                .id(editor_id())
+                .hint_text("Type or paste your Script here, or drop a file on this window.")
+                .desired_width(f32::INFINITY)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)))
+                .lock_focus(true)
+                .layouter(&mut layouter);
+            if ui.add_sized(ui.available_size(), edit).changed() {
+                actions.push(EditorAction::TextChanged);
+            }
+        });
+    let room = output.content_size.y - output.inner_rect.height();
+    let fraction = if room > 1.0 {
+        (output.state.clamped_offset().y / room).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let id = editor_id().with("scrolled");
+    let before = ui.data(|d| d.get_temp::<f32>(id));
+    ui.data_mut(|d| d.insert_temp(id, fraction));
+    (before != Some(fraction)).then_some(fraction)
+}
+
+/// Where the Script editor keeps whether the presenter asked for the Preview, so the menu
+/// bar can flip it. Unset until they do.
 pub fn preview_id() -> egui::Id {
     egui::Id::unique("script-preview")
 }
 
 /// Whether the Script editor is showing the Preview.
 pub fn preview_shown(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(preview_id()).unwrap_or(false))
+    ctx.data(|d| {
+        d.get_temp::<bool>(preview_id().with("shown"))
+            .unwrap_or(false)
+    })
 }
 
-/// Switches the Script editor between editing and the Preview.
+/// Shows or hides the Script editor's Preview.
 pub fn toggle_preview(ctx: &egui::Context) {
-    ctx.data_mut(|d| {
-        let shown = d.get_temp::<bool>(preview_id()).unwrap_or(false);
-        d.insert_temp(preview_id(), !shown);
-    });
+    let shown = preview_shown(ctx);
+    ctx.data_mut(|d| d.insert_temp(preview_id(), !shown));
 }
 
 /// Body text size in the Script editor.
-const EDITOR_FONT: f32 = 15.0;
+const EDITOR_FONT: f32 = 16.0;
+/// Line height in the Script editor, as a multiple of the text size.
+const EDITOR_LINE: f32 = 1.5;
 
 /// A plain-text Script: one even style, nothing interpreted.
 fn plain_job(text: &str, font: ReadingFont) -> egui::text::LayoutJob {
-    egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat::simple(
-            egui::FontId::new(EDITOR_FONT, fonts::family(font, false, false)),
-            egui::Color32::from_gray(225),
-        ),
-    )
+    let mut format = egui::TextFormat::simple(
+        egui::FontId::new(EDITOR_FONT, fonts::family(font, false, false)),
+        egui::Color32::from_gray(225),
+    );
+    format.line_height = Some(EDITOR_FONT * EDITOR_LINE);
+    egui::text::LayoutJob::single_section(text.to_owned(), format)
 }
 
 /// A Markdown Script, styled as it's typed. The parse is cached by the text's hash, so
@@ -344,6 +511,7 @@ pub fn source_format(style: SourceStyle, font: ReadingFont) -> egui::TextFormat 
         color = egui::Color32::from_white_alpha(70);
     }
     let mut format = egui::TextFormat::simple(egui::FontId::new(size, family), color);
+    format.line_height = Some(size * EDITOR_LINE);
     if style.code && !style.syntax {
         format.background = egui::Color32::from_white_alpha(16);
     }
@@ -357,33 +525,48 @@ pub fn source_format(style: SourceStyle, font: ReadingFont) -> egui::TextFormat 
 }
 
 /// The Script as the Prompter will show it, without the markup, using the Prompter's
-/// own layout at a comfortable reading size.
-fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block]) {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let style = TextStyle {
-                font: fonts::current(ui.ctx()),
-                font_size: 20.0,
-                color: egui::Color32::WHITE,
-                cue_color: theme::CUE,
-                link_color: theme::ACCENT,
-            };
-            let width = ui.available_width() - 2.0 * prompter::MARGIN;
-            let layout = ScriptLayout::build(ui.ctx(), blocks, style, width, 0);
-            let height = layout
-                .items
-                .last()
-                .map_or(0.0, |last| last.top + last.height)
-                + 24.0;
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), height),
-                egui::Sense::hover(),
-            );
-            let mut shapes = Vec::new();
-            prompter::script_shapes(&mut shapes, &layout, rect, rect.top(), style.font_size);
-            ui.painter().extend(shapes);
-        });
+/// own layout at a comfortable reading size. Follows the text pane to `scroll_to` (0 to 1)
+/// when that moves, and scrolls freely otherwise.
+fn markdown_preview(ui: &mut egui::Ui, blocks: &[crate::script::Block], scroll_to: Option<f32>) {
+    let room_id = preview_id().with("room");
+    let room = ui.data(|d| d.get_temp::<f32>(room_id).unwrap_or(0.0));
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("script-read")
+        .auto_shrink([false, false]);
+    if let Some(fraction) = scroll_to {
+        area = area.vertical_scroll_offset(fraction * room);
+    }
+    let output = area.show(ui, |ui| {
+        let style = TextStyle {
+            font: fonts::current(ui.ctx()),
+            font_size: 20.0,
+            color: egui::Color32::WHITE,
+            cue_color: theme::CUE,
+            link_color: theme::ACCENT,
+        };
+        let width = ui.available_width() - 2.0 * prompter::MARGIN;
+        let layout = ScriptLayout::build(ui.ctx(), blocks, style, width, 0);
+        let height = layout
+            .items
+            .last()
+            .map_or(0.0, |last| last.top + last.height)
+            + 24.0;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        let mut shapes = Vec::new();
+        prompter::script_shapes(
+            &mut shapes,
+            &layout,
+            rect,
+            rect.top() + 12.0,
+            style.font_size,
+        );
+        ui.painter().extend(shapes);
+    });
+    let room = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    ui.data_mut(|d| d.insert_temp(room_id, room));
 }
 
 /// "412 words · 3 Cues · about 2:45 at speed 5".
@@ -401,35 +584,108 @@ pub fn stats_line(stats: ScriptStats, speed: SpeedLevel) -> String {
     format!("{words}{cues} · about {time} at speed {}", speed.get())
 }
 
-fn file_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let new = IconButton::new(Icon::NewFile, "New Script (⌘N)").label("New");
-        if ui.add(new).clicked() {
-            actions.push(EditorAction::New);
+/// Open and Recent, for the title bar: one click to the file picker, one to the list.
+pub fn quick_open(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
+    let open = IconButton::new(Icon::OpenFile, "Open a Script (⌘O)");
+    if ui.add(open).clicked() {
+        actions.push(EditorAction::Open);
+    }
+    let button =
+        ui.add(IconButton::new(Icon::Recent, "Scripts opened lately").enabled(!recent.is_empty()));
+    menu::popup(&button).show(|ui| recent_menu(ui, recent, actions));
+}
+
+fn open_buttons(ui: &mut egui::Ui, recent: &[PathBuf], actions: &mut Vec<EditorAction>) {
+    let new = IconButton::new(Icon::NewFile, "New Script (⌘N)");
+    if ui.add(new).clicked() {
+        actions.push(EditorAction::New);
+    }
+    quick_open(ui, recent, actions);
+}
+
+/// What an empty Prompter shows: a button to open a Script, and the latest few.
+pub fn empty_stage(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    recent: &[PathBuf],
+    actions: &mut Vec<EditorAction>,
+) {
+    const SHOWN: usize = 3;
+    let recent = if rect.height() >= 190.0 { recent } else { &[] };
+    let rows = recent.len().min(SHOWN);
+    let height = 80.0 + 34.0 * rows as f32;
+    let spot =
+        egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width().min(360.0), height));
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("empty-stage")
+            .max_rect(spot)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    let open = egui::Button::new(
+        egui::RichText::new("Open a Script")
+            .size(16.0)
+            .color(theme::ON_ACCENT),
+    )
+    .fill(theme::ACCENT)
+    .corner_radius(20)
+    .min_size(egui::vec2(170.0, 40.0));
+    if ui.add(open).on_hover_text("⌘O").clicked() {
+        actions.push(EditorAction::Open);
+    }
+    ui.add_space(4.0);
+    ui.label(
+        egui::RichText::new("or drop a .md or .txt file here")
+            .color(egui::Color32::from_white_alpha(150)),
+    );
+    for path in recent.iter().take(SHOWN) {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let row = egui::Button::new(name)
+            .truncate()
+            .corner_radius(14)
+            .min_size(egui::vec2(170.0, 28.0));
+        if ui
+            .add(row)
+            .on_hover_text(path.display().to_string())
+            .clicked()
+        {
+            actions.push(EditorAction::OpenPath(path.clone()));
         }
-        let open = IconButton::new(Icon::OpenFile, "Open a .md or .txt file (⌘O)").label("Open");
-        if ui.add(open).clicked() {
-            actions.push(EditorAction::Open);
-        }
-        let recent_button = ui.add(
-            IconButton::new(Icon::Recent, "Scripts opened lately")
-                .label("Recent")
-                .enabled(!recent.is_empty()),
-        );
-        menu::popup(&recent_button).show(|ui| recent_menu(ui, recent, actions));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let save_as = IconButton::new(Icon::Save, "Save to a new file (⇧⌘S)").label("Save As…");
-            if ui.add(save_as).clicked() {
-                actions.push(EditorAction::SaveAs);
-            }
-            let save = IconButton::new(Icon::Save, "Save (⌘S)").label("Save");
-            if ui.add(save).clicked() {
-                actions.push(EditorAction::Save);
-            }
+    }
+}
+
+/// Offers to go back to the Section read last time, without getting in the way: starting
+/// to read, or moving, turns it down. Sits `above` points up from the window's bottom.
+pub fn resume_offer(ctx: &egui::Context, title: &str, above: f32, actions: &mut Vec<EditorAction>) {
+    egui::Area::new(egui::Id::unique("resume-offer"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -above))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::POPUP_FILL)
+                .corner_radius(18)
+                .inner_margin(egui::Margin::symmetric(14, 6))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(30)))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let short: String = title.chars().take(40).collect();
+                        ui.label(format!("Last time you stopped at \"{short}\""));
+                        let go = egui::Button::new(
+                            egui::RichText::new("Resume").color(theme::ON_ACCENT),
+                        )
+                        .fill(theme::ACCENT)
+                        .corner_radius(13);
+                        if ui.add(go).clicked() {
+                            actions.push(EditorAction::Resume);
+                        }
+                        if super::notices::close_mark(ui).clicked() {
+                            actions.push(EditorAction::CancelChoice);
+                        }
+                    });
+                });
         });
-    });
 }
 
 /// The ☰ menu in the title bar.
@@ -577,18 +833,8 @@ pub fn choice_dialog<Next>(
                     }
                 });
             }
-            PendingChoice::Resume { title, .. } => {
-                ui.heading(format!("Resume from \"{title}\"?"));
-                ui.label("You were in this Section the last time you read this Script.");
-                ui.horizontal(|ui| {
-                    if ui.button("Resume").clicked() {
-                        actions.push(EditorAction::Resume);
-                    }
-                    if ui.button("Start from the top").clicked() {
-                        actions.push(EditorAction::CancelChoice);
-                    }
-                });
-            }
+            // Not a question to stop for: see `resume_offer`.
+            PendingChoice::Resume { .. } => {}
             PendingChoice::HotkeyPermission { binding, .. } => {
                 ui.heading(format!("{} needs a permission", binding.label()));
                 ui.label(
