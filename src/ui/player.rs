@@ -38,7 +38,7 @@ const DOCK_RADIUS: f32 = 24.0;
 const TOPICS_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(12, 13, 18, 195);
 const GRIP_SIZE: f32 = 16.0;
 /// The window's size on first launch: a strip under the webcam.
-pub const DEFAULT_SIZE: [f32; 2] = [980.0, 340.0];
+pub const DEFAULT_SIZE: [f32; 2] = [980.0, 440.0];
 pub const MIN_SIZE: [f32; 2] = [480.0, 220.0];
 
 /// Read-only state the window draws.
@@ -317,9 +317,15 @@ impl Player {
                 }
                 // Presentation mode keeps the topics, so the presenter sees where they are
                 // as the Script goes by, but only when the Script has any.
-                let show_topics = self.show_topics
-                    && rect.width() >= 520.0
-                    && !(self.presenting && view.topics.is_empty());
+                // Folded away, the list leaves a slim rail of dots; Presentation mode always
+                // has it waiting at the edge.
+                let roomy = rect.width() >= 520.0;
+                let show_topics = if self.presenting {
+                    roomy && !view.topics.is_empty()
+                } else {
+                    roomy && self.show_topics
+                };
+                let rail = roomy && !self.presenting && !show_topics && !view.topics.is_empty();
                 let panel_width = TOPICS_PANEL_WIDTH;
                 // Presentation mode keeps the Script's own width: the topics sit outside it,
                 // in room the window grows to the left to make, when the pointer asks.
@@ -339,6 +345,8 @@ impl Player {
                     .is_some_and(|(_, size)| rect.width() > size.x + 1.0);
                 let topics_width = if (show_topics && !self.presenting) || extended {
                     panel_width
+                } else if rail {
+                    TOPICS_RAIL_WIDTH
                 } else {
                     0.0
                 };
@@ -370,6 +378,16 @@ impl Player {
                         1.5,
                         egui::Color32::from_white_alpha((70.0 * (1.0 - alpha * 0.5)) as u8),
                     );
+                }
+                if rail {
+                    let rail_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left(), rect.top() + TITLE_HEIGHT),
+                        egui::pos2(
+                            rect.left() + topics_width,
+                            rect.bottom() - CONTROLS_HEIGHT - DOCK_MARGIN,
+                        ),
+                    );
+                    topics_rail(ui, rail_rect, &view, &mut out.actions);
                 }
                 if topics_visible {
                     let bar_height = if self.presenting {
@@ -711,6 +729,14 @@ impl Player {
             None => {}
         }
         ui.add_space(super::traffic_lights::WIDTH - 10.0);
+        // The rest of the strip stays quiet until the pointer comes to it.
+        let near = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("title-near"),
+            ui.rect_contains_pointer(bar),
+            0.15,
+        );
+        ui.multiply_opacity(0.6 + 0.4 * near);
+
         // Room for the logo, which is drawn on its own so it stays when the strip fades.
         if super::brand::logo_rect(window_rect, TITLE_HEIGHT, 0.0).is_some() {
             ui.add_space(super::brand::LOGO_SIZE + 4.0);
@@ -723,8 +749,7 @@ impl Player {
             let under_camera = view.appearance.placement == Placement::UnderCamera;
             editor::main_menu(ui, view.recent, view.share, under_camera, &mut out.actions);
         });
-        let topics = IconButton::new(Icon::Topics, "Show or hide the topics list (⌘T)")
-            .label("Topics")
+        let topics = IconButton::new(Icon::Topics, "Topics: full list or slim rail (⌘T)")
             .selected(self.show_topics);
         if ui.add(topics).clicked() {
             self.show_topics = !self.show_topics;
@@ -734,8 +759,7 @@ impl Player {
         let dirty = if view.document.is_dirty() { "● " } else { "" };
         ui.label(
             egui::RichText::new(format!("{dirty}{}", view.document.display_name()))
-                .strong()
-                .color(egui::Color32::from_gray(225)),
+                .color(egui::Color32::from_gray(200)),
         );
         // Share safety as a small status dot: green, amber or red.
         let (_, colour) = settings_panel::share_badge(view.share.safety);
@@ -755,19 +779,16 @@ impl Player {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let present =
-                IconButton::new(Icon::Preview, "Presentation mode: just the Script (⇧⌘F)")
-                    .label("Present");
+                IconButton::new(Icon::Preview, "Presentation mode: just the Script (⇧⌘F)");
             if ui.add(present).clicked() {
                 self.presenting = true;
             }
-            let settings = IconButton::new(Icon::Settings, "Settings (⌘,)")
-                .label("Settings")
-                .selected(self.popups.settings);
+            let settings =
+                IconButton::new(Icon::Settings, "Settings (⌘,)").selected(self.popups.settings);
             if ui.add(settings).clicked() {
                 self.popups.settings = !self.popups.settings;
             }
             let script = IconButton::new(Icon::Script, "Open or edit the Script (⌘E)")
-                .label("Script")
                 .selected(self.popups.script);
             if ui.add(script).clicked() {
                 self.popups.script = !self.popups.script;
@@ -1180,6 +1201,84 @@ fn paint_running_glow(painter: &egui::Painter, rect: egui::Rect, radius: f32, st
             ),
             egui::StrokeKind::Inside,
         );
+    }
+}
+
+/// Width of the rail of dots the topics list folds into.
+const TOPICS_RAIL_WIDTH: f32 = 34.0;
+/// Most room one dot on the rail takes; a Script with many topics packs them closer.
+const RAIL_STEP: f32 = 24.0;
+
+/// Where each of `count` topics sits on a rail: evenly spaced, centred, always all in view.
+fn rail_slots(rail: egui::Rect, count: usize) -> impl Iterator<Item = egui::Rect> {
+    let step = (rail.height() / count.max(1) as f32).min(RAIL_STEP);
+    let top = rail.center().y - step * count as f32 / 2.0;
+    (0..count).map(move |index| {
+        egui::Rect::from_min_size(
+            egui::pos2(rail.left(), top + step * index as f32),
+            egui::vec2(rail.width(), step),
+        )
+    })
+}
+
+/// The folded topics list: a dot for each topic, the current one a bright bar. Pointing at
+/// one names it and clicking jumps there, so the Script is never covered.
+fn topics_rail<Next>(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    view: &PlayerView<'_, Next>,
+    actions: &mut Vec<EditorAction>,
+) {
+    let min_level = view.topics.iter().map(|t| t.level).min().unwrap_or(1);
+    for (index, (topic, slot)) in view
+        .topics
+        .iter()
+        .zip(rail_slots(rect, view.topics.len()))
+        .enumerate()
+    {
+        let response = ui.interact(
+            slot,
+            ui.scope_id().with(("topic-dot", index)),
+            egui::Sense::click(),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, topic.title.as_str())
+        });
+        let state = topic_state(
+            view.section_offsets,
+            view.end_offset,
+            view.reading.offset(),
+            index,
+        );
+        let current =
+            matches!(state, TopicState::Current(_)) || view.current_section == Some(index);
+        let painter = ui.painter();
+        if current {
+            let bar = egui::Vec2::new(4.0, (slot.height() - 4.0).clamp(3.0, 16.0));
+            painter.rect_filled(
+                egui::Rect::from_center_size(slot.center(), bar),
+                2.0,
+                ACCENT,
+            );
+        } else {
+            let base: f32 = if topic.level > min_level { 2.0 } else { 3.0 };
+            let (radius, alpha) = match (response.hovered(), state) {
+                (true, _) => (base + 1.5, 240),
+                (false, TopicState::Done) => (base, 70),
+                (false, _) => (base, 140),
+            };
+            painter.circle_filled(
+                slot.center(),
+                radius.min(slot.height() / 2.0),
+                egui::Color32::from_white_alpha(alpha),
+            );
+        }
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&topic.title);
+        if response.clicked() {
+            actions.push(EditorAction::GoToSection(index));
+        }
     }
 }
 
@@ -1928,6 +2027,19 @@ mod tests {
         }]);
         frame(vec![]);
         assert!(!open(), "Escape closes it");
+    }
+
+    #[test]
+    fn every_topic_keeps_a_place_on_the_rail() {
+        let rail = egui::Rect::from_min_size(egui::pos2(0.0, 40.0), egui::vec2(34.0, 240.0));
+        let few: Vec<_> = rail_slots(rail, 3).collect();
+        assert_eq!(few[0].height(), RAIL_STEP);
+        assert_eq!(few[1].center().y, rail.center().y);
+        let many: Vec<_> = rail_slots(rail, 80).collect();
+        assert_eq!(many.len(), 80);
+        assert!(many[0].top() >= rail.top() - 0.01);
+        assert!(many[79].bottom() <= rail.bottom() + 0.01);
+        assert_eq!(rail_slots(rail, 0).count(), 0);
     }
 
     #[test]
